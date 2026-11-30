@@ -7,7 +7,9 @@ is checked in code against the orders verified in this conversation.
 """
 
 import json
+import re
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -79,6 +81,59 @@ TOOLS: list[dict[str, Any]] = [
 
 
 MAX_VERIFY_ATTEMPTS = 3
+_LABEL = re.compile(r"S([1-9][0-9]*)")
+
+
+@dataclass(frozen=True)
+class Source:
+    """A passage a tool showed the model, which the model may cite by its label."""
+
+    title: str
+    url: str | None
+    content: str
+
+    @classmethod
+    def from_hit(cls, hit: Hit) -> "Source":
+        return cls(title=hit.title, url=hit.url, content=hit.content)
+
+    def same_passage(self, other: "Source") -> bool:
+        # The model tells passages apart by what they say, so the same title and text is the
+        # same source even if its link changed or an older turn did not record the link.
+        return (self.title, self.content) == (other.title, other.content)
+
+
+def restore_sources(history: Sequence[dict[str, Any]]) -> dict[str, Source]:
+    """Rebuild the citation labels handed out in earlier turns of a conversation.
+
+    Earlier search results stay in the transcript the model sees, labels and all, so a new
+    turn must keep those labels: numbering again from S1 would give one label two meanings,
+    and a citation of an earlier source would be dropped as invented.
+    """
+    sources: dict[str, Source] = {}
+    for message in history:
+        content = message.get("content")
+        if message.get("role") != "user" or not isinstance(content, list):
+            continue
+        for block in content:
+            if not isinstance(block, dict) or block.get("type") != "tool_result":
+                continue
+            if block.get("is_error") or not isinstance(block.get("content"), str):
+                continue
+            try:
+                payload = json.loads(block["content"])
+            except ValueError:
+                continue
+            results = payload.get("results") if isinstance(payload, dict) else None
+            for item in results if isinstance(results, list) else []:
+                if not isinstance(item, dict):
+                    continue
+                label, title, text = item.get("source"), item.get("title"), item.get("content")
+                url = item.get("url")
+                if not (isinstance(label, str) and _LABEL.fullmatch(label)):
+                    continue
+                if isinstance(title, str) and isinstance(text, str) and label not in sources:
+                    sources[label] = Source(title, url if isinstance(url, str) else None, text)
+    return sources
 
 
 class OrderSource(Protocol):
@@ -94,7 +149,7 @@ class ToolContext:
     tenant_id: uuid.UUID | None = None
     verified_orders: set[str] = field(default_factory=set)
     verify_attempts: int = 0
-    sources: dict[str, Hit] = field(default_factory=dict)
+    sources: dict[str, Source] = field(default_factory=dict)
     handoff_reason: str | None = None
     proposals: list[uuid.UUID] = field(default_factory=list)
 
@@ -110,15 +165,22 @@ class ToolContext:
     def _cite(self, hits: list[Hit]) -> list[dict[str, Any]]:
         items = []
         for hit in hits:
-            label = next((k for k, v in self.sources.items() if v.chunk_id == hit.chunk_id), None)
+            source = Source.from_hit(hit)
+            label = next((k for k, v in self.sources.items() if v.same_passage(source)), None)
             if label is None:
-                label = f"S{len(self.sources) + 1}"
-                self.sources[label] = hit
+                label = self._next_label()
+            self.sources[label] = source
             item: dict[str, Any] = {"source": label, "title": hit.title, "content": hit.content}
+            if hit.url:
+                item["url"] = hit.url
             if hit.source_type == "product":
                 item["product_id"] = str(hit.source_id)
             items.append(item)
         return items
+
+    def _next_label(self) -> str:
+        numbers = [int(m.group(1)) for k in self.sources if (m := _LABEL.fullmatch(k))]
+        return f"S{max(numbers, default=0) + 1}"
 
 
 class ToolInputError(Exception):
