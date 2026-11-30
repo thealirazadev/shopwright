@@ -45,6 +45,9 @@ class StoreWriter:
     def cancel_order(self, order_id: str) -> None:
         self._client.cancel_order(order_id)
 
+    def close(self) -> None:
+        self._client.close()
+
 
 def writer_factory() -> type[StoreWriter]:
     return StoreWriter
@@ -64,11 +67,16 @@ def approve(
     tenant_id: Annotated[uuid.UUID, Depends(merchant_tenant)],
     make_writer: Annotated[Any, Depends(writer_factory)],
 ) -> dict[str, str]:
-    with tenant_connection(get_engine(), tenant_id) as conn:
-        try:
-            status = service.approve(conn, proposal_id, "merchant", make_writer(tenant_id))
-        except service.ProposalNotPending as exc:
-            raise HTTPException(status_code=409, detail="proposal is not pending") from exc
+    writer = make_writer(tenant_id)
+    try:
+        with tenant_connection(get_engine(), tenant_id) as conn:
+            status = service.approve(conn, proposal_id, "merchant", writer)
+    except service.ProposalNotPending as exc:
+        raise HTTPException(status_code=409, detail="proposal is not pending") from exc
+    finally:
+        close = getattr(writer, "close", None)
+        if callable(close):
+            close()
     return {"status": status}
 
 

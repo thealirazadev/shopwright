@@ -123,8 +123,8 @@ provider-reported usage. The dashboard renders a conversation as a timeline from
 | Failure | Behavior |
 |---|---|
 | Model API error or timeout | One retry with backoff, then a handoff message; trace records the error |
-| Shopify API error on a read tool | `is_error` tool result; the model tells the shopper it cannot check right now |
-| Shopify error on an approved action | Proposal `failed` with the error; merchant sees it and can retry with the same idempotency key |
+| Shopify API error on a read tool | `is_error` tool result; the model tells the shopper it cannot check right now. Order lookups get two attempts of 8 seconds, and a Retry-After is capped, so a slow store cannot hold the shopper for minutes |
+| Shopify error on an approved action | The cancellation is sent again only when Shopify certainly did not run it (throttled, or the connection never opened). After a timeout or 5xx it may have run, so the proposal is `failed` with the error and the merchant checks the order in Shopify admin |
 | Embedding API down during sync | Source row and chunks saved with a NULL vector; full-text search still finds them and `embed_missing` fills the vectors later |
 | Tenant over cost cap | No model call; handoff message |
 | Missing tenant context | RLS returns nothing (fail closed); request errors, never another tenant's data |
