@@ -64,7 +64,10 @@ class StoreOrders:
         if self._client is None:
             with get_engine().connect() as conn:
                 row = conn.execute(
-                    text("SELECT shop_domain, access_token FROM stores WHERE tenant_id = :t"),
+                    text(
+                        "SELECT shop_domain, access_token FROM stores "
+                        "WHERE tenant_id = :t AND access_token IS NOT NULL"
+                    ),
                     {"t": self._tenant_id},
                 ).first()
             if row is None:
@@ -219,7 +222,10 @@ def widget_session(body: SessionRequest) -> SessionResponse:
         raise HTTPException(status_code=404, detail="unknown store")
     with get_engine().connect() as conn:
         tenant_id = conn.execute(
-            text("SELECT tenant_id FROM stores WHERE shop_domain = :shop"), {"shop": body.shop}
+            text(
+                "SELECT tenant_id FROM stores WHERE shop_domain = :shop AND uninstalled_at IS NULL"
+            ),
+            {"shop": body.shop},
         ).scalar()
     if tenant_id is None:
         raise HTTPException(status_code=404, detail="unknown store")

@@ -31,7 +31,10 @@ class StoreWriter:
     def __init__(self, tenant_id: uuid.UUID) -> None:
         with get_engine().connect() as conn:
             row = conn.execute(
-                text("SELECT shop_domain, access_token FROM stores WHERE tenant_id = :t"),
+                text(
+                    "SELECT shop_domain, access_token FROM stores "
+                    "WHERE tenant_id = :t AND access_token IS NOT NULL"
+                ),
                 {"t": tenant_id},
             ).first()
         if row is None:
