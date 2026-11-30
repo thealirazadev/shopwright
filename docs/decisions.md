@@ -41,6 +41,13 @@ not an error, and citation labels the tools did not return are removed before th
 the shopper. A conversation that has been handed off never calls the model again. The model id
 and limits live in config.
 
+The stored transcript is replayed to the model on the next turn, and the API rejects one where a
+`tool_use` block has no `tool_result`, so the loop keeps that pairing whatever the model does:
+calls past the tool limit get a "not run" error result, tool calls in a final reply (for example
+one cut off by `max_tokens`) are dropped rather than run, and a reply with no text becomes a
+handoff. Each tool call runs in a savepoint, and any exception from a tool, not only bad input,
+goes back to the model as an `is_error` result without the exception text.
+
 ## 5. Spend limits hand the shopper to a person
 
 A per-conversation token budget and a per-store monthly cost cap stop model calls once reached.
