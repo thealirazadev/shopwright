@@ -6,6 +6,7 @@ Search is replaced with canned hits, so these tests need no database.
 import json
 import uuid
 from collections.abc import Sequence
+from contextlib import AbstractContextManager, nullcontext
 from typing import Any, cast
 
 import pytest
@@ -23,7 +24,17 @@ def hit(title: str, content: str, url: str | None = None) -> Hit:
     return Hit(uuid.uuid4(), "product", uuid.uuid4(), title, url, content, 1.0)
 
 
-NO_DATABASE = cast(Connection, None)  # search is patched, so no tool here touches it
+class NoDatabase:
+    """Stands in for the connection: search is patched, so no tool here queries it.
+
+    The agent loop may still open a savepoint around each tool call, so that is supported.
+    """
+
+    def begin_nested(self) -> AbstractContextManager[None]:
+        return nullcontext()
+
+
+NO_DATABASE = cast(Connection, NoDatabase())
 BEANIE = hit("Merino Beanie", "Warm merino hat.", "https://demo.myshopify.com/products/beanie")
 SCARF = hit("Wool Scarf", "Long wool scarf.", "https://demo.myshopify.com/products/scarf")
 
