@@ -31,7 +31,10 @@ class StoreWriter:
     def __init__(self, tenant_id: uuid.UUID) -> None:
         with get_engine().connect() as conn:
             row = conn.execute(
-                text("SELECT shop_domain, access_token FROM stores WHERE tenant_id = :t"),
+                text(
+                    "SELECT shop_domain, access_token FROM stores "
+                    "WHERE tenant_id = :t AND access_token IS NOT NULL"
+                ),
                 {"t": tenant_id},
             ).first()
         if row is None:
@@ -44,6 +47,9 @@ class StoreWriter:
 
     def cancel_order(self, order_id: str) -> None:
         self._client.cancel_order(order_id)
+
+    def close(self) -> None:
+        self._client.close()
 
 
 def writer_factory() -> type[StoreWriter]:
@@ -64,11 +70,16 @@ def approve(
     tenant_id: Annotated[uuid.UUID, Depends(merchant_tenant)],
     make_writer: Annotated[Any, Depends(writer_factory)],
 ) -> dict[str, str]:
-    with tenant_connection(get_engine(), tenant_id) as conn:
-        try:
-            status = service.approve(conn, proposal_id, "merchant", make_writer(tenant_id))
-        except service.ProposalNotPending as exc:
-            raise HTTPException(status_code=409, detail="proposal is not pending") from exc
+    writer = make_writer(tenant_id)
+    try:
+        with tenant_connection(get_engine(), tenant_id) as conn:
+            status = service.approve(conn, proposal_id, "merchant", writer)
+    except service.ProposalNotPending as exc:
+        raise HTTPException(status_code=409, detail="proposal is not pending") from exc
+    finally:
+        close = getattr(writer, "close", None)
+        if callable(close):
+            close()
     return {"status": status}
 
 

@@ -6,7 +6,7 @@ import uuid
 from decimal import Decimal
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import Connection, text
 
@@ -14,6 +14,7 @@ from app.agent.loop import HANDOFF_MESSAGE, TurnResult, run_turn
 from app.agent.model import Model, ModelError, get_model
 from app.agent.tools import OrderSource, ToolContext, restore_sources
 from app.chat import tokens
+from app.chat.verify_limit import PostgresVerifyLimiter, client_key
 from app.config import get_settings
 from app.connectors.shopify.client import OrderDoc, ShopifyReadClient
 from app.connectors.shopify.oauth import valid_shop_domain
@@ -53,6 +54,13 @@ def model_dependency() -> Model:
         raise HTTPException(status_code=503, detail="assistant is not configured") from exc
 
 
+# A shopper is waiting on order lookups, so they get a tighter budget than background sync:
+# at most two attempts of 8 seconds with a 2 second pause, instead of minutes of retries.
+ORDER_LOOKUP_TIMEOUT_SECONDS = 8.0
+ORDER_LOOKUP_RETRIES = 1
+ORDER_LOOKUP_MAX_DELAY_SECONDS = 2.0
+
+
 class StoreOrders:
     """Read-only order lookup for one store, built lazily from its encrypted install token."""
 
@@ -64,14 +72,27 @@ class StoreOrders:
         if self._client is None:
             with get_engine().connect() as conn:
                 row = conn.execute(
-                    text("SELECT shop_domain, access_token FROM stores WHERE tenant_id = :t"),
+                    text(
+                        "SELECT shop_domain, access_token FROM stores "
+                        "WHERE tenant_id = :t AND access_token IS NOT NULL"
+                    ),
                     {"t": self._tenant_id},
                 ).first()
             if row is None:
                 return None
             token = get_cipher().decrypt(row.access_token)
-            self._client = ShopifyReadClient(row.shop_domain, token)
+            self._client = ShopifyReadClient(
+                row.shop_domain,
+                token,
+                timeout=ORDER_LOOKUP_TIMEOUT_SECONDS,
+                max_retries=ORDER_LOOKUP_RETRIES,
+                max_delay=ORDER_LOOKUP_MAX_DELAY_SECONDS,
+            )
         return self._client.find_order(order_number)
+
+    def close(self) -> None:
+        if self._client is not None:
+            self._client.close()
 
 
 def order_source_factory() -> Any:
@@ -168,6 +189,15 @@ def _save_turn(
     )
 
 
+# Tokens a store has used this calendar month (UTC). Runs on every chat message while the
+# monthly cap is on; the traces_tenant_created index (migration 0008) answers it on its own.
+MONTH_TOKENS_SQL = text(
+    "SELECT coalesce(sum(input_tokens), 0), coalesce(sum(output_tokens), 0) "
+    "FROM traces WHERE tenant_id = :t "
+    "AND created_at >= date_trunc('month', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'"
+)
+
+
 def _over_limit(conn: Connection, tenant_id: uuid.UUID, conversation_id: uuid.UUID) -> str | None:
     """Name the spend limit this message would exceed, if any (architecture.md, agent loop)."""
     settings = get_settings()
@@ -182,14 +212,7 @@ def _over_limit(conn: Connection, tenant_id: uuid.UUID, conversation_id: uuid.UU
         if used >= settings.conversation_token_budget:
             return "conversation token budget reached"
     if settings.tenant_monthly_cost_cap_usd:
-        tokens_in, tokens_out = conn.execute(
-            text(
-                "SELECT coalesce(sum(input_tokens), 0), coalesce(sum(output_tokens), 0) "
-                "FROM traces WHERE tenant_id = :t "
-                "AND created_at >= date_trunc('month', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'"
-            ),
-            {"t": tenant_id},
-        ).one()
+        tokens_in, tokens_out = conn.execute(MONTH_TOKENS_SQL, {"t": tenant_id}).one()
         spent = (
             tokens_in * settings.agent_input_usd_per_mtok
             + tokens_out * settings.agent_output_usd_per_mtok
@@ -197,6 +220,25 @@ def _over_limit(conn: Connection, tenant_id: uuid.UUID, conversation_id: uuid.UU
         if spent >= settings.tenant_monthly_cost_cap_usd:
             return "monthly cost cap reached"
     return None
+
+
+def _verify_limiter(request: Request, tenant_id: uuid.UUID) -> PostgresVerifyLimiter:
+    """The per-client limit on verify_customer for this request.
+
+    The client is request.client: the TCP peer, or behind a proxy the address uvicorn's
+    --proxy-headers took from X-Forwarded-For, which it does only for proxies listed in
+    FORWARDED_ALLOW_IPS. The header is never read here, so a client cannot choose its own
+    address and reset the limit by sending a new one.
+    """
+    settings = get_settings()
+    address = request.client.host if request.client else "unknown"
+    return PostgresVerifyLimiter(
+        get_engine(),
+        tenant_id,
+        client_key(address, settings.widget_token_secret),
+        settings.verify_attempts_per_ip,
+        settings.verify_ip_window_seconds,
+    )
 
 
 class SessionRequest(BaseModel):
@@ -219,7 +261,10 @@ def widget_session(body: SessionRequest) -> SessionResponse:
         raise HTTPException(status_code=404, detail="unknown store")
     with get_engine().connect() as conn:
         tenant_id = conn.execute(
-            text("SELECT tenant_id FROM stores WHERE shop_domain = :shop"), {"shop": body.shop}
+            text(
+                "SELECT tenant_id FROM stores WHERE shop_domain = :shop AND uninstalled_at IS NULL"
+            ),
+            {"shop": body.shop},
         ).scalar()
     if tenant_id is None:
         raise HTTPException(status_code=404, detail="unknown store")
@@ -233,6 +278,7 @@ def widget_session(body: SessionRequest) -> SessionResponse:
 @router.post("/chat", response_model=ChatResponse)
 def chat(
     body: ChatRequest,
+    request: Request,
     tenant_id: Annotated[uuid.UUID, Depends(tenant_from_token)],
     model: Annotated[Model, Depends(model_dependency)],
     embedder: Annotated[Embedder, Depends(get_embedder)],
@@ -266,13 +312,19 @@ def chat(
             conn,
             embedder,
             orders=orders,
+            verify_limiter=_verify_limiter(request, tenant_id),
             conversation_id=conversation_id,
             tenant_id=tenant_id,
             verified_orders=verified,
             verify_attempts=attempts,
             sources=restore_sources(history),
         )
-        result = run_turn(model, ctx, history, body.message)
+        try:
+            result = run_turn(model, ctx, history, body.message)
+        finally:
+            close = getattr(orders, "close", None)
+            if callable(close):
+                close()
         turn = sum(1 for m in history if m["role"] == "user" and isinstance(m["content"], str))
         _save_turn(
             conn, tenant_id, conversation_id, turn, result.messages[len(history) :], result, ctx
