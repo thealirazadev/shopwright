@@ -6,7 +6,7 @@ import uuid
 from decimal import Decimal
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import Connection, text
 
@@ -14,6 +14,7 @@ from app.agent.loop import HANDOFF_MESSAGE, TurnResult, run_turn
 from app.agent.model import Model, ModelError, get_model
 from app.agent.tools import OrderSource, ToolContext
 from app.chat import tokens
+from app.chat.verify_limit import PostgresVerifyLimiter, client_key
 from app.config import get_settings
 from app.connectors.shopify.client import OrderDoc, ShopifyReadClient
 from app.connectors.shopify.oauth import valid_shop_domain
@@ -202,6 +203,25 @@ def _over_limit(conn: Connection, tenant_id: uuid.UUID, conversation_id: uuid.UU
     return None
 
 
+def _verify_limiter(request: Request, tenant_id: uuid.UUID) -> PostgresVerifyLimiter:
+    """The per-client limit on verify_customer for this request.
+
+    The client is request.client: the TCP peer, or behind a proxy the address uvicorn's
+    --proxy-headers took from X-Forwarded-For, which it does only for proxies listed in
+    FORWARDED_ALLOW_IPS. The header is never read here, so a client cannot choose its own
+    address and reset the limit by sending a new one.
+    """
+    settings = get_settings()
+    address = request.client.host if request.client else "unknown"
+    return PostgresVerifyLimiter(
+        get_engine(),
+        tenant_id,
+        client_key(address, settings.widget_token_secret),
+        settings.verify_attempts_per_ip,
+        settings.verify_ip_window_seconds,
+    )
+
+
 class SessionRequest(BaseModel):
     shop: str = Field(max_length=255)
 
@@ -239,6 +259,7 @@ def widget_session(body: SessionRequest) -> SessionResponse:
 @router.post("/chat", response_model=ChatResponse)
 def chat(
     body: ChatRequest,
+    request: Request,
     tenant_id: Annotated[uuid.UUID, Depends(tenant_from_token)],
     model: Annotated[Model, Depends(model_dependency)],
     embedder: Annotated[Embedder, Depends(get_embedder)],
@@ -272,6 +293,7 @@ def chat(
             conn,
             embedder,
             orders=orders,
+            verify_limiter=_verify_limiter(request, tenant_id),
             conversation_id=conversation_id,
             tenant_id=tenant_id,
             verified_orders=verified,
