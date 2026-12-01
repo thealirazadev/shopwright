@@ -12,7 +12,7 @@ from sqlalchemy import Connection, text
 
 from app.agent.loop import HANDOFF_MESSAGE, TurnResult, run_turn
 from app.agent.model import Model, ModelError, get_model
-from app.agent.tools import OrderSource, ToolContext
+from app.agent.tools import OrderSource, ToolContext, restore_sources
 from app.chat import tokens
 from app.chat.verify_limit import PostgresVerifyLimiter, client_key
 from app.config import get_settings
@@ -317,6 +317,7 @@ def chat(
             tenant_id=tenant_id,
             verified_orders=verified,
             verify_attempts=attempts,
+            sources=restore_sources(history),
         )
         try:
             result = run_turn(model, ctx, history, body.message)
