@@ -29,7 +29,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
     with get_engine().connect() as conn:
         tenant_id = conn.execute(
-            text("SELECT tenant_id FROM stores WHERE shop_domain = :shop"), {"shop": args[0]}
+            text(
+                "SELECT tenant_id FROM stores WHERE shop_domain = :shop AND uninstalled_at IS NULL"
+            ),
+            {"shop": args[0]},
         ).scalar()
     if tenant_id is None:
         print(f"error: {args[0]} is not installed", file=sys.stderr)
