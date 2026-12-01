@@ -172,6 +172,15 @@ def _save_turn(
     )
 
 
+# Tokens a store has used this calendar month (UTC). Runs on every chat message while the
+# monthly cap is on; the traces_tenant_created index (migration 0008) answers it on its own.
+MONTH_TOKENS_SQL = text(
+    "SELECT coalesce(sum(input_tokens), 0), coalesce(sum(output_tokens), 0) "
+    "FROM traces WHERE tenant_id = :t "
+    "AND created_at >= date_trunc('month', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'"
+)
+
+
 def _over_limit(conn: Connection, tenant_id: uuid.UUID, conversation_id: uuid.UUID) -> str | None:
     """Name the spend limit this message would exceed, if any (architecture.md, agent loop)."""
     settings = get_settings()
@@ -186,14 +195,7 @@ def _over_limit(conn: Connection, tenant_id: uuid.UUID, conversation_id: uuid.UU
         if used >= settings.conversation_token_budget:
             return "conversation token budget reached"
     if settings.tenant_monthly_cost_cap_usd:
-        tokens_in, tokens_out = conn.execute(
-            text(
-                "SELECT coalesce(sum(input_tokens), 0), coalesce(sum(output_tokens), 0) "
-                "FROM traces WHERE tenant_id = :t "
-                "AND created_at >= date_trunc('month', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'"
-            ),
-            {"t": tenant_id},
-        ).one()
+        tokens_in, tokens_out = conn.execute(MONTH_TOKENS_SQL, {"t": tenant_id}).one()
         spent = (
             tokens_in * settings.agent_input_usd_per_mtok
             + tokens_out * settings.agent_output_usd_per_mtok
