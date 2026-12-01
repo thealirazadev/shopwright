@@ -38,6 +38,12 @@ class Settings(BaseSettings):
     # the shopper to a person without calling the model. The monthly cap needs the prices above.
     conversation_token_budget: int = 0
     tenant_monthly_cost_cap_usd: Decimal = Decimal("0")
+    # verify_customer attempts allowed per client address and store in a rolling window, across
+    # conversations (each conversation also allows only three); 0 turns it off. The address is
+    # the TCP peer, or the one uvicorn's --proxy-headers takes from X-Forwarded-For, which it
+    # trusts only from FORWARDED_ALLOW_IPS. Set that to your load balancer's address.
+    verify_attempts_per_ip: int = 20
+    verify_ip_window_seconds: int = 3600
 
 
 @lru_cache
