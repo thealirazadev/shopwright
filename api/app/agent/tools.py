@@ -85,11 +85,20 @@ class OrderSource(Protocol):
     def find_order(self, order_number: str) -> OrderDoc | None: ...
 
 
+class VerifyLimiter(Protocol):
+    """Limits verification attempts across conversations, per client (app.chat.verify_limit)."""
+
+    def allow(self) -> bool:
+        """Record one attempt; False, recording nothing, if the client is over its limit."""
+        ...
+
+
 @dataclass
 class ToolContext:
     conn: Connection
     embedder: Embedder
     orders: OrderSource | None = None
+    verify_limiter: VerifyLimiter | None = None
     conversation_id: uuid.UUID | None = None
     tenant_id: uuid.UUID | None = None
     verified_orders: set[str] = field(default_factory=set)
@@ -190,7 +199,10 @@ def _find(ctx: ToolContext, number: str) -> OrderDoc | None:
 
 
 def _verify_customer(ctx: ToolContext, order_number: str, email: str) -> str:
-    if ctx.verify_attempts >= MAX_VERIFY_ATTEMPTS:
+    # Per conversation first, then per client across conversations; both answer the same way.
+    if ctx.verify_attempts >= MAX_VERIFY_ATTEMPTS or (
+        ctx.verify_limiter is not None and not ctx.verify_limiter.allow()
+    ):
         raise ToolInputError("too many verification attempts; offer a handoff instead")
     ctx.verify_attempts += 1
     number = normalize_order_number(order_number)
