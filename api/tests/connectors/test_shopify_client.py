@@ -1,5 +1,7 @@
 import json
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from email.utils import format_datetime
 
 import httpx
 import pytest
@@ -153,3 +155,96 @@ def test_find_order_returns_only_the_order_that_was_asked_for() -> None:
     assert found.number == "SW1042"
     assert other is None
     assert queries == ["name:#sw1042", "name:#1042"]
+
+
+def sleeps_for(responses: list[httpx.Response], **options: float) -> tuple[list[float], object]:
+    """Run a product sync against canned responses; return the waits and the outcome."""
+    waits: list[float] = []
+    replies = iter(responses)
+    client = ShopifyReadClient(
+        "demo.myshopify.com",
+        "shpat_test",
+        http=httpx.Client(transport=httpx.MockTransport(lambda request: next(replies))),
+        sleep=waits.append,
+        **options,  # type: ignore[arg-type]
+    )
+    try:
+        outcome: object = [p.title for p in client.iter_products()]
+    except ShopifyError as exc:
+        outcome = exc
+    return waits, outcome
+
+
+def test_retry_after_in_seconds_is_honoured_up_to_the_cap() -> None:
+    waits, outcome = sleeps_for(
+        [
+            httpx.Response(429, headers={"Retry-After": "1.5"}),
+            httpx.Response(429, headers={"Retry-After": "3600"}),
+            page([product_node(1)], None),
+        ],
+        max_delay=5.0,
+    )
+
+    assert waits == [1.5, 5.0]
+    assert outcome == ["Product 1"]
+
+
+def test_retry_after_as_an_http_date_is_understood() -> None:
+    soon = format_datetime(datetime.now(UTC) + timedelta(seconds=30), usegmt=True)
+    past = format_datetime(datetime.now(UTC) - timedelta(seconds=30), usegmt=True)
+
+    waits, outcome = sleeps_for(
+        [
+            httpx.Response(503, headers={"Retry-After": soon}),
+            httpx.Response(503, headers={"Retry-After": past}),
+            page([product_node(1)], None),
+        ]
+    )
+
+    assert 25 < waits[0] <= 30
+    assert waits[1] == 0
+    assert outcome == ["Product 1"]
+
+
+@pytest.mark.parametrize("header", ["soon", "nan", ""])
+def test_an_unreadable_retry_after_falls_back_to_backoff(header: str) -> None:
+    waits, outcome = sleeps_for(
+        [httpx.Response(429, headers={"Retry-After": header}), page([product_node(1)], None)]
+    )
+
+    assert waits == [0.5]
+    assert outcome == ["Product 1"]
+
+
+def test_a_body_that_is_not_json_is_a_shopify_error() -> None:
+    _, outcome = sleeps_for([httpx.Response(200, text="<html>maintenance</html>")])
+
+    assert isinstance(outcome, ShopifyError)
+
+
+def test_a_response_without_data_is_a_shopify_error() -> None:
+    _, outcome = sleeps_for([httpx.Response(200, json={"extensions": {}})])
+
+    assert isinstance(outcome, ShopifyError)
+
+
+def test_persistent_throttling_gives_up_with_a_clear_error() -> None:
+    throttled = {"errors": [{"message": "Throttled", "extensions": {"code": "THROTTLED"}}]}
+    waits, outcome = sleeps_for(
+        [httpx.Response(200, json=throttled) for _ in range(2)], max_retries=1
+    )
+
+    assert waits == [0.5]
+    assert isinstance(outcome, ShopifyError)
+    assert "throttling" in str(outcome)
+
+
+def test_close_releases_only_a_client_it_created() -> None:
+    shared = httpx.Client()
+    ShopifyReadClient("demo.myshopify.com", "shpat_test", http=shared).close()
+    own = ShopifyReadClient("demo.myshopify.com", "shpat_test")
+    own.close()
+
+    assert shared.is_closed is False
+    assert own._http.is_closed is True
+    shared.close()

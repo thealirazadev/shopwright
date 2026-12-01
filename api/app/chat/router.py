@@ -53,6 +53,13 @@ def model_dependency() -> Model:
         raise HTTPException(status_code=503, detail="assistant is not configured") from exc
 
 
+# A shopper is waiting on order lookups, so they get a tighter budget than background sync:
+# at most two attempts of 8 seconds with a 2 second pause, instead of minutes of retries.
+ORDER_LOOKUP_TIMEOUT_SECONDS = 8.0
+ORDER_LOOKUP_RETRIES = 1
+ORDER_LOOKUP_MAX_DELAY_SECONDS = 2.0
+
+
 class StoreOrders:
     """Read-only order lookup for one store, built lazily from its encrypted install token."""
 
@@ -70,8 +77,18 @@ class StoreOrders:
             if row is None:
                 return None
             token = get_cipher().decrypt(row.access_token)
-            self._client = ShopifyReadClient(row.shop_domain, token)
+            self._client = ShopifyReadClient(
+                row.shop_domain,
+                token,
+                timeout=ORDER_LOOKUP_TIMEOUT_SECONDS,
+                max_retries=ORDER_LOOKUP_RETRIES,
+                max_delay=ORDER_LOOKUP_MAX_DELAY_SECONDS,
+            )
         return self._client.find_order(order_number)
+
+    def close(self) -> None:
+        if self._client is not None:
+            self._client.close()
 
 
 def order_source_factory() -> Any:
@@ -271,7 +288,12 @@ def chat(
             verified_orders=verified,
             verify_attempts=attempts,
         )
-        result = run_turn(model, ctx, history, body.message)
+        try:
+            result = run_turn(model, ctx, history, body.message)
+        finally:
+            close = getattr(orders, "close", None)
+            if callable(close):
+                close()
         turn = sum(1 for m in history if m["role"] == "user" and isinstance(m["content"], str))
         _save_turn(
             conn, tenant_id, conversation_id, turn, result.messages[len(history) :], result, ctx
