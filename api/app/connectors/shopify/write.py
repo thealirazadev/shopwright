@@ -20,7 +20,7 @@ mutation Cancel($orderId: ID!) {
 
 class ShopifyWriteClient(ShopifyReadClient):
     def cancel_order(self, order_id: str) -> None:
-        data: dict[str, Any] = self._query(CANCEL_MUTATION, {"orderId": order_id})
+        data: dict[str, Any] = self._query(CANCEL_MUTATION, {"orderId": order_id}, idempotent=False)
         errors = data["orderCancel"]["userErrors"]
         if errors:
             raise ShopifyError(f"Shopify refused the cancellation: {errors[0]['message']}")
