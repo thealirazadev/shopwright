@@ -84,6 +84,12 @@ def render_citations(raw: str, ctx: ToolContext) -> tuple[str, list[dict[str, An
 def run_turn(
     model: Model, ctx: ToolContext, history: list[dict[str, Any]], user_message: str
 ) -> TurnResult:
+    """Run one shopper message to a final answer or a handoff.
+
+    The returned ``messages`` are stored and replayed on the next turn, so they always keep
+    the API's pairing rule: every ``tool_use`` block is answered by a ``tool_result`` in the
+    next message. A transcript that breaks it is rejected by the API on every later call.
+    """
     messages = [*history, {"role": "user", "content": user_message}]
     result = TurnResult(text="")
     tool_calls = 0
@@ -106,42 +112,79 @@ def run_turn(
                 reply.output_tokens,
             )
         )
-        messages.append({"role": "assistant", "content": reply.content})
+        calls = [b for b in reply.content if b.get("type") == "tool_use"]
 
-        if reply.stop_reason != "tool_use":
-            raw = "".join(b.get("text", "") for b in reply.content if b.get("type") == "text")
+        if reply.stop_reason != "tool_use" or not calls:
+            # A final reply. Tool calls in it were never meant to run, or were cut off by
+            # max_tokens with partial input, so they are dropped rather than executed.
+            content = [b for b in reply.content if b.get("type") != "tool_use"]
+            raw = "".join(b.get("text", "") for b in content if b.get("type") == "text")
+            if not raw.strip():
+                logger.warning("agent.empty_reply", extra={"stop_reason": reply.stop_reason})
+                messages.append(_assistant_text(HANDOFF_MESSAGE))
+                return _handoff(result, messages)
+            messages.append({"role": "assistant", "content": content})
             result.text, result.citations = render_citations(raw, ctx)
             result.messages = messages
             return result
 
+        messages.append({"role": "assistant", "content": reply.content})
         tool_results = []
-        for block in reply.content:
-            if block.get("type") != "tool_use":
-                continue
+        for block in calls:
             tool_calls += 1
             if tool_calls > MAX_TOOL_CALLS:
-                return _handoff(result, messages)
+                tool_results.append(_not_run(block, "tool call limit reached"))
+                continue
             result.tool_calls.append(block["name"])
-            started = time.perf_counter()
-            entry: dict[str, Any] = {"type": "tool_result", "tool_use_id": block["id"]}
-            try:
-                entry["content"] = run_tool(ctx, block["name"], block.get("input") or {})
-            except (ToolInputError, KeyError) as exc:
-                entry.update(content=f"Invalid tool input: {exc}", is_error=True)
-            result.trace.append(
-                TraceEvent(
-                    "tool",
-                    block["name"],
-                    {"input": block.get("input"), "error": entry.get("is_error", False)},
-                    int((time.perf_counter() - started) * 1000),
-                )
-            )
-            tool_results.append(entry)
+            tool_results.append(_run(ctx, block, result.trace))
         messages.append({"role": "user", "content": tool_results})
-        if ctx.handoff_reason is not None:
+        if tool_calls > MAX_TOOL_CALLS or ctx.handoff_reason is not None:
             return _handoff(result, messages)
 
     return _handoff(result, messages)
+
+
+def _run(ctx: ToolContext, block: dict[str, Any], trace: list[TraceEvent]) -> dict[str, Any]:
+    """Run one tool call; any failure becomes an ``is_error`` result for the model.
+
+    Each call runs in a savepoint, so a database error inside one tool is rolled back on its
+    own and leaves the turn's transaction usable for the next tool and for saving the turn.
+    """
+    started = time.perf_counter()
+    entry: dict[str, Any] = {"type": "tool_result", "tool_use_id": block["id"]}
+    try:
+        with ctx.conn.begin_nested():
+            entry["content"] = run_tool(ctx, block["name"], block.get("input") or {})
+    except (ToolInputError, KeyError) as exc:
+        entry.update(content=f"Invalid tool input: {exc}", is_error=True)
+    except Exception:
+        logger.exception("agent.tool_failed", extra={"tool": block["name"]})
+        entry.update(
+            content="The tool failed unexpectedly. Tell the shopper you cannot check right now.",
+            is_error=True,
+        )
+    trace.append(
+        TraceEvent(
+            "tool",
+            block["name"],
+            {"input": block.get("input"), "error": entry.get("is_error", False)},
+            int((time.perf_counter() - started) * 1000),
+        )
+    )
+    return entry
+
+
+def _not_run(block: dict[str, Any], reason: str) -> dict[str, Any]:
+    return {
+        "type": "tool_result",
+        "tool_use_id": block["id"],
+        "content": f"Not run: {reason}.",
+        "is_error": True,
+    }
+
+
+def _assistant_text(text: str) -> dict[str, Any]:
+    return {"role": "assistant", "content": [{"type": "text", "text": text}]}
 
 
 def _handoff(result: TurnResult, messages: list[dict[str, Any]]) -> TurnResult:
