@@ -32,6 +32,7 @@ class SyncStats:
     products_changed: int = 0
     products_removed: int = 0
     policies_changed: int = 0
+    policies_removed: int = 0
 
 
 def _replace_chunks(
@@ -133,6 +134,17 @@ def delete_product(conn: Connection, external_id: str) -> None:
         )
 
 
+def delete_policy(conn: Connection, kind: str) -> None:
+    policy_id = conn.execute(
+        text("DELETE FROM policies WHERE kind = :kind RETURNING id"), {"kind": kind}
+    ).scalar()
+    if policy_id is not None:
+        conn.execute(
+            text("DELETE FROM chunks WHERE source_type = 'policy' AND source_id = :id"),
+            {"id": policy_id},
+        )
+
+
 def upsert_policy(
     conn: Connection, tenant_id: uuid.UUID, doc: PolicyDoc, embedder: Embedder
 ) -> bool:
@@ -174,7 +186,11 @@ def sync_store(
     client: CatalogSource,
     embedder: Embedder,
 ) -> SyncStats:
-    """Full sync. Each product commits on its own so one bad item cannot undo the rest."""
+    """Full sync. Each product commits on its own so one bad item cannot undo the rest.
+
+    Products and policies the store no longer returns are removed, chunks included, so the
+    agent cannot keep citing a policy the merchant deleted or emptied.
+    """
     stats = SyncStats()
     seen: set[str] = set()
     for doc in client.iter_products():
@@ -188,9 +204,17 @@ def sync_store(
             delete_product(conn, external_id)
             stats.products_removed += 1
 
-    for policy in client.list_policies():
+    policies = client.list_policies()
+    for policy in policies:
         with tenant_connection(engine, tenant_id) as conn:
             stats.policies_changed += upsert_policy(conn, tenant_id, policy, embedder)
+
+    current_kinds = {policy.kind for policy in policies}
+    with tenant_connection(engine, tenant_id) as conn:
+        stored_kinds = conn.execute(text("SELECT kind FROM policies")).scalars().all()
+        for kind in set(stored_kinds) - current_kinds:
+            delete_policy(conn, kind)
+            stats.policies_removed += 1
     return stats
 
 

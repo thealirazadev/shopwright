@@ -107,14 +107,23 @@ def test_policies_are_chunked_with_their_url(
 
 
 class FakeClient:
-    def __init__(self, products: list[ProductDoc]) -> None:
+    def __init__(self, products: list[ProductDoc], policies: list[PolicyDoc] | None = None) -> None:
         self.products = products
+        self.policies = policies or []
 
     def iter_products(self) -> Iterator[ProductDoc]:
         yield from self.products
 
     def list_policies(self) -> list[PolicyDoc]:
-        return []
+        return self.policies
+
+
+def policy(kind: str, body: str) -> PolicyDoc:
+    slug = kind.lower().replace("_", "-")
+    title = kind.replace("_", " ").capitalize()
+    return PolicyDoc(
+        kind=kind, title=title, body_html=f"<p>{body}</p>", url=f"https://{SHOP}/{slug}"
+    )
 
 
 def test_full_sync_removes_products_gone_from_the_store(
@@ -130,3 +139,32 @@ def test_full_sync_removes_products_gone_from_the_store(
     contents = [content for content, _ in chunk_rows(app_engine, tenant)]
     assert len(contents) == 1
     assert contents[0].startswith("Tee 2")
+
+
+def test_full_sync_removes_policies_gone_from_the_store(
+    app_engine: Engine, tenants: tuple[uuid.UUID, uuid.UUID]
+) -> None:
+    tenant, other = tenants
+    refund = policy("REFUND_POLICY", "Returns accepted within 30 days.")
+    shipping = policy("SHIPPING_POLICY", "Ships in two days.")
+    sync_store(app_engine, other, SHOP, FakeClient([], [refund]), HashingEmbedder())
+    first = sync_store(
+        app_engine, tenant, SHOP, FakeClient([], [refund, shipping]), HashingEmbedder()
+    )
+    # The merchant deletes the refund policy (or empties it, which list_policies drops).
+    second = sync_store(app_engine, tenant, SHOP, FakeClient([], [shipping]), HashingEmbedder())
+
+    assert (first.policies_changed, first.policies_removed) == (2, 0)
+    assert (second.policies_changed, second.policies_removed) == (0, 1)
+    with tenant_connection(app_engine, tenant) as conn:
+        kinds = conn.execute(text("SELECT kind FROM policies")).scalars().all()
+        chunk_titles = (
+            conn.execute(text("SELECT DISTINCT title FROM chunks WHERE source_type = 'policy'"))
+            .scalars()
+            .all()
+        )
+    assert kinds == ["SHIPPING_POLICY"]
+    assert chunk_titles == ["Shipping policy"]
+    # Another store's copy of the same policy kind is untouched.
+    with tenant_connection(app_engine, other) as conn:
+        assert conn.execute(text("SELECT kind FROM policies")).scalars().all() == ["REFUND_POLICY"]
