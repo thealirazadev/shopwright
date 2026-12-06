@@ -39,6 +39,11 @@ class WooCommerceError(StoreError):
     pass
 
 
+def listed(item: dict[str, Any]) -> bool:
+    """Whether shoppers can find the product: published and not hidden from the catalog."""
+    return item.get("status") == "publish" and item.get("catalog_visibility") != "hidden"
+
+
 def product_from_rest(item: dict[str, Any]) -> ProductDoc:
     price = _decimal(item.get("price"))
     # A variable product's "price" is its cheapest variation; the dearest needs another call.
@@ -178,7 +183,7 @@ class WooCommerceClient:
             if not isinstance(items, list):
                 raise WooCommerceError("the store returned an unexpected product list")
             for item in items:
-                if item.get("catalog_visibility") != "hidden":
+                if listed(item):
                     yield product_from_rest(item)
             if page >= int(response.headers.get("X-WP-TotalPages") or 1) or not items:
                 return
