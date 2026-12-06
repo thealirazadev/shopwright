@@ -1,8 +1,10 @@
-"""Read-only WooCommerce REST client (wc/v3), authenticated with the store's REST API key.
+"""WooCommerce REST client (wc/v3), authenticated with the store's REST API key.
 
-Products and orders come from WooCommerce's own API. WooCommerce has no API for store
-policies, so the Shopwright plugin serves them at ``shopwright/v1/policies`` behind the same
-key. The store must be on HTTPS: WooCommerce only accepts a key over Basic auth there.
+It reads products, policies, and orders, and sets up the product webhooks when a store
+connects; it changes no order. Products and orders come from WooCommerce's own API.
+WooCommerce has no API for store policies, so the Shopwright plugin serves them at
+``shopwright/v1/policies`` behind the same key. The store must be on HTTPS: WooCommerce
+only accepts a key over Basic auth there.
 """
 
 import logging
@@ -27,6 +29,9 @@ logger = logging.getLogger(__name__)
 
 PAGE_SIZE = 100
 RETRYABLE_STATUS = {429, 500, 502, 503, 504}
+WEBHOOK_TOPICS = ("product.created", "product.updated", "product.deleted")
+# Failures that happen before the request leaves this process.
+_NOT_SENT = (httpx.ConnectError, httpx.ConnectTimeout)
 _ORDER_NUMBER = re.compile(r"[A-Za-z0-9-]{1,40}")
 
 
@@ -112,12 +117,19 @@ class WooCommerceClient:
             self._http.close()
 
     def _request(
-        self, method: str, path: str, *, params: dict[str, Any] | None = None, **kwargs: Any
+        self,
+        method: str,
+        path: str,
+        *,
+        params: dict[str, Any] | None = None,
+        idempotent: bool = True,
+        **kwargs: Any,
     ) -> httpx.Response:
         """Send one request, retrying throttling, 5xx, and network errors with backoff.
 
-        Every call this client makes is a read or an idempotent PUT, so a retry after a timeout
-        cannot apply a change twice. 404 is returned to the caller; other errors raise.
+        Pass ``idempotent=False`` for a POST: it is then retried only when the store certainly
+        did not run it (throttled, or the connection never opened). 404 is returned to the
+        caller; other errors raise.
         """
         for attempt in range(self._max_retries + 1):
             last = attempt == self._max_retries
@@ -127,11 +139,13 @@ class WooCommerceClient:
                 )
             except httpx.TransportError as exc:
                 logger.warning("woocommerce.transport_error", extra={"attempt": attempt})
-                if last:
+                if last or not (idempotent or isinstance(exc, _NOT_SENT)):
                     raise WooCommerceError("the store is unreachable") from exc
                 self._wait(attempt)
                 continue
-            if response.status_code in RETRYABLE_STATUS and not last:
+            status = response.status_code
+            retryable = status == 429 or (idempotent and status in RETRYABLE_STATUS)
+            if retryable and not last:
                 self._wait(attempt, response.headers.get("Retry-After"))
                 continue
             if response.status_code in (401, 403):
@@ -184,6 +198,25 @@ class WooCommerceClient:
             for p in items
             if isinstance(p, dict) and p.get("kind") and p.get("body_html")
         ]
+
+    def replace_webhooks(self, delivery_url: str, secret: str) -> None:
+        """Point the store's product webhooks at ``delivery_url``, signed with ``secret``.
+
+        Hooks left from an earlier connect go first, so a reconnect never leaves two sets.
+        """
+        hooks = self._json(self._request("GET", "/wc/v3/webhooks", params={"per_page": 100}))
+        for hook in hooks if isinstance(hooks, list) else []:
+            if isinstance(hook, dict) and hook.get("delivery_url") == delivery_url:
+                self._request("DELETE", f"/wc/v3/webhooks/{hook['id']}", params={"force": "true"})
+        for topic in WEBHOOK_TOPICS:
+            hook_body = {
+                "name": f"Shopwright {topic}",
+                "topic": topic,
+                "delivery_url": delivery_url,
+                "secret": secret,
+                "status": "active",
+            }
+            self._request("POST", "/wc/v3/webhooks", json=hook_body, idempotent=False)
 
     def find_order(self, order_number: str) -> OrderDoc | None:
         number = normalize_order_number(order_number)

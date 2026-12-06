@@ -9,7 +9,7 @@ import uuid
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-from sqlalchemy import Connection, text
+from sqlalchemy import Connection, Engine, text
 
 from app.connectors.documents import OrderDoc
 from app.connectors.shopify.client import ShopifyReadClient
@@ -72,3 +72,52 @@ def read_client(access: StoreAccess, **budget: Any) -> ShopifyReadClient | WooCo
             f"https://{access.shop}", key["consumer_key"], key["consumer_secret"], **budget
         )
     return ShopifyReadClient(access.shop, access.credentials, **budget)
+
+
+def complete_install(
+    engine: Engine,
+    cipher: TokenCipher,
+    *,
+    shop: str,
+    access_token: str,
+    scopes: str,
+    platform: str = "shopify",
+) -> uuid.UUID:
+    """Persist a completed install: new tenant and store, or fresh credentials on reinstall.
+
+    ``access_token`` is the credential as the platform's client reads it (see StoreAccess).
+    """
+    ciphertext = cipher.encrypt(access_token)
+    with engine.begin() as conn:
+        existing = conn.execute(
+            text("SELECT tenant_id FROM stores WHERE shop_domain = :shop"), {"shop": shop}
+        ).first()
+        if existing is not None:
+            tenant_id: uuid.UUID = existing[0]
+            conn.execute(
+                text(
+                    """
+                    UPDATE stores
+                    SET access_token = :token, scopes = :scopes, uninstalled_at = NULL,
+                        updated_at = now()
+                    WHERE shop_domain = :shop
+                    """
+                ),
+                {"token": ciphertext, "scopes": scopes, "shop": shop},
+            )
+            return tenant_id
+
+        tenant_id = conn.execute(
+            text("INSERT INTO tenants (name, platform) VALUES (:name, :platform) RETURNING id"),
+            {"name": shop, "platform": platform},
+        ).scalar_one()
+        conn.execute(
+            text(
+                """
+                INSERT INTO stores (tenant_id, shop_domain, access_token, scopes)
+                VALUES (:tenant_id, :shop, :token, :scopes)
+                """
+            ),
+            {"tenant_id": tenant_id, "shop": shop, "token": ciphertext, "scopes": scopes},
+        )
+        return tenant_id
