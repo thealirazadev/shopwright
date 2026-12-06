@@ -4,7 +4,7 @@ from decimal import Decimal
 import pytest
 from sqlalchemy import Engine
 
-from app.connectors.shopify.client import PolicyDoc, ProductDoc
+from app.connectors.documents import PolicyDoc, ProductDoc
 from app.db import tenant_connection
 from app.ingest.sync import upsert_policy, upsert_product
 from app.rag.embedder import HashingEmbedder

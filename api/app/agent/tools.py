@@ -15,7 +15,7 @@ from typing import Any, Protocol
 
 from sqlalchemy import Connection, text
 
-from app.connectors.shopify.client import OrderDoc, ShopifyError, normalize_order_number
+from app.connectors.documents import OrderDoc, StoreError, normalize_order_number
 from app.rag.embedder import Embedder
 from app.rag.retrieval import Hit, search
 
@@ -254,7 +254,7 @@ def _find(ctx: ToolContext, number: str) -> OrderDoc | None:
         raise ToolInputError("order lookup is not available for this store; offer a handoff")
     try:
         return ctx.orders.find_order(number)
-    except ShopifyError as exc:
+    except StoreError as exc:
         raise ToolInputError(
             "the store could not be reached; try again or offer a handoff"
         ) from exc

@@ -25,7 +25,7 @@ from app.agent.loop import TurnResult, run_turn
 from app.agent.model import Model, ModelReply, get_model
 from app.agent.tools import ToolContext
 from app.config import get_settings
-from app.connectors.shopify.client import OrderDoc, PolicyDoc, ProductDoc
+from app.connectors.documents import OrderDoc, PolicyDoc, ProductDoc
 from app.db import tenant_connection
 from app.ingest.sync import upsert_policy, upsert_product
 from app.rag.embedder import HashingEmbedder

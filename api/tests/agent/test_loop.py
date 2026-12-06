@@ -10,7 +10,7 @@ from sqlalchemy import Connection, Engine
 from app.agent.loop import HANDOFF_MESSAGE, MAX_MODEL_CALLS, run_turn
 from app.agent.model import ModelError, ModelReply
 from app.agent.tools import ToolContext
-from app.connectors.shopify.client import ProductDoc
+from app.connectors.documents import ProductDoc
 from app.db import tenant_connection
 from app.ingest.sync import upsert_product
 from app.rag.embedder import HashingEmbedder

@@ -7,7 +7,8 @@ import pytest
 from cryptography.fernet import Fernet
 from sqlalchemy import Engine, text
 
-from app.connectors.shopify.client import PolicyDoc, ProductDoc, ShopifyError
+from app.connectors.documents import PolicyDoc, ProductDoc
+from app.connectors.shopify.client import ShopifyError
 from app.crypto import TokenCipher
 from app.db import tenant_connection
 from app.ingest import run

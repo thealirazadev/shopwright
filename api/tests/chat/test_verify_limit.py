@@ -14,7 +14,7 @@ from app.chat import tokens
 from app.chat.router import model_dependency, order_source_factory
 from app.chat.verify_limit import PostgresVerifyLimiter, client_key
 from app.config import get_settings
-from app.connectors.shopify.client import OrderDoc
+from app.connectors.documents import OrderDoc
 from app.main import app
 from app.rag.embedder import HashingEmbedder, get_embedder
 

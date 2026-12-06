@@ -13,7 +13,7 @@ from typing import Any
 from app.agent.loop import HANDOFF_MESSAGE, MAX_TOOL_CALLS, run_turn
 from app.agent.model import ModelError, ModelReply
 from app.agent.tools import ToolContext
-from app.connectors.shopify.client import OrderDoc
+from app.connectors.documents import OrderDoc
 from app.rag.embedder import HashingEmbedder
 
 

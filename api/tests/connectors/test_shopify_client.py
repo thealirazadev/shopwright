@@ -6,7 +6,7 @@ from email.utils import format_datetime
 import httpx
 import pytest
 
-from app.connectors.shopify.client import ProductDoc, ShopifyError, ShopifyReadClient
+from app.connectors.shopify.client import ShopifyError, ShopifyReadClient, product_from_webhook
 
 
 def product_node(n: int) -> dict[str, object]:
@@ -103,7 +103,7 @@ def test_retries_give_up() -> None:
 
 
 def test_webhook_payload_maps_to_the_same_ids_as_graphql() -> None:
-    doc = ProductDoc.from_webhook(
+    doc = product_from_webhook(
         {
             "id": 7,
             "admin_graphql_api_id": "gid://shopify/Product/7",
