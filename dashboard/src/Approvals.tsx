@@ -3,9 +3,9 @@ import { api, type Proposal } from "./api";
 import { Empty, ErrorLine, useLoad, when } from "./ui";
 
 const OUTCOME: Record<string, string> = {
-  executed: "Approved and done in Shopify.",
-  approved: "Approved. Complete it in Shopify admin.",
-  failed: "Approved, but Shopify refused it. See the error below.",
+  executed: "Approved and done in your store.",
+  approved: "Approved. Complete it in your store admin.",
+  failed: "Approved, but the store refused it. See the error below.",
   rejected: "Rejected.",
 };
 
