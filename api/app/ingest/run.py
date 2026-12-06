@@ -12,9 +12,10 @@ import logging
 import sys
 from collections.abc import Sequence
 
-from sqlalchemy import Engine, text
+from sqlalchemy import Engine
 
-from app.connectors.shopify.client import ShopifyError, ShopifyReadClient
+from app.connectors.documents import StoreError
+from app.connectors.stores import load_access, read_client
 from app.crypto import get_cipher
 from app.db import get_engine, tenant_connection
 from app.ingest.sync import SyncStats, embed_missing, sync_store
@@ -26,26 +27,20 @@ logger = logging.getLogger(__name__)
 def sync_shop(engine: Engine, shop: str, embedder: Embedder) -> SyncStats | None:
     """Sync a connected store, then embed any chunks still missing a vector.
 
-    Returns None when the store is not connected. Raises ShopifyError when Shopify fails.
+    Returns None when the store is not connected. Raises StoreError when the store fails.
     """
     with engine.connect() as conn:
-        row = conn.execute(
-            text(
-                "SELECT tenant_id, access_token FROM stores "
-                "WHERE shop_domain = :shop AND access_token IS NOT NULL"
-            ),
-            {"shop": shop},
-        ).first()
-    if row is None:
+        access = load_access(conn, get_cipher(), shop=shop)
+    if access is None:
         return None
-    client = ShopifyReadClient(shop, get_cipher().decrypt(row.access_token))
+    client = read_client(access)
     try:
-        stats = sync_store(engine, row.tenant_id, shop, client, embedder)
+        stats = sync_store(engine, access.tenant_id, shop, client, embedder)
     finally:
         client.close()
     try:
         while True:
-            with tenant_connection(engine, row.tenant_id) as conn:
+            with tenant_connection(engine, access.tenant_id) as conn:
                 if not embed_missing(conn, embedder):
                     break
     except EmbeddingError:
@@ -73,7 +68,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
     try:
         stats = sync_shop(get_engine(), args[0], get_embedder())
-    except ShopifyError as exc:
+    except StoreError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     if stats is None:
