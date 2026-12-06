@@ -135,3 +135,24 @@ rerun passed 34 of 34.
 
 The chat API returns the full reply as JSON. Token streaming over SSE is deferred; the widget
 consumes JSON replies today.
+
+## 15. WooCommerce connects through its own key request
+
+WooCommerce has no app store or OAuth, but it has a key request (`/wc-auth/v1/authorize`): the
+store owner approves a read/write REST key on their own admin screen and WooCommerce POSTs it to
+our callback. The plugin only starts that request, so a merchant never copies a key by hand.
+
+Anyone can get a valid state from the install route, so the callback alone proves nothing. The key
+is saved only after it works against the store it claims to be for: setting up the product
+webhooks with it is that proof. That runs after the callback answers, because the store is still
+waiting on our response and a small host may not serve a second request meanwhile. A store is
+identified by its host and path (`shop.example.com/store`); the connect route refuses IP
+literals, ports, credentials, and private suffixes so it cannot aim the server's requests at an
+internal address by name. A name that resolves to a private address is not caught: run the API
+behind an egress policy that blocks private ranges.
+
+Each store signs its webhooks with its own secret, stored encrypted beside its key. WooCommerce
+does not refund when an order is cancelled, so the cancel action runs only on unpaid orders and
+tells the merchant to cancel and refund a paid one in WooCommerce. Policies come from the plugin
+(`/wp-json/shopwright/v1/policies`), which reads the refund, terms, and privacy pages from
+WooCommerce and WordPress settings and the shipping page from its own.

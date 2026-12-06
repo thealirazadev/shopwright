@@ -1,8 +1,8 @@
 # Shopwright
 
-AI support copilot for Shopify stores. Merchants connect their store and get a chat widget that
-answers customer questions from their own catalog, policies, and orders, embeddable with a single
-script tag. A WooCommerce plugin is planned.
+AI support copilot for Shopify and WooCommerce stores. Merchants connect their store and get a
+chat widget that answers customer questions from their own catalog, policies, and orders,
+embeddable with a single script tag.
 
 **Status:** the Shopify connector, agent, evals, widget, and dashboard are built:
 
@@ -16,9 +16,12 @@ script tag. A WooCommerce plugin is planned.
   daily cost).
 - Spend limits: a token budget per conversation and a monthly cost cap per store. Past either,
   the shopper is handed to a person and the model is not called.
+- A WooCommerce connector and WordPress plugin: connect without copying keys, signed product
+  webhooks, order lookup, and approved cancellations of unpaid orders. Tested with mocked store
+  responses, not yet against a live store.
 
-Next: a demo against a Shopify development store, a live eval run through the API to report
-latency, and the WooCommerce plugin.
+Next: a demo against a Shopify development store and a WooCommerce test store, and a live eval
+run through the API to report latency.
 
 ## Eval results
 
@@ -45,7 +48,7 @@ React dashboard (Vercel) ──► FastAPI core API
                                 │  Redis (Upstash)
                                 ├─► LLM client + RAG pipeline
   Shopify app (OAuth+webhooks) ─┤
-  WooCommerce plugin (planned) ──┘
+  WooCommerce plugin (wc-auth) ──┘
   Embeddable chat widget (vanilla TS, signed per-store token)
 ```
 
@@ -62,7 +65,7 @@ records the smaller design decisions and the bugs that shaped them.
 | `api/` | FastAPI core — connectors, ingest, RAG, chat |
 | `dashboard/` | Merchant dashboard (React + TypeScript + Tailwind) |
 | `widget/` | Embeddable chat widget (vanilla TS) |
-| `plugin-woocommerce/` | WordPress plugin (planned, not started) |
+| `plugin-woocommerce/` | WordPress plugin: connect, widget embed, policies endpoint |
 | `docs/` | Architecture, design decisions, testing, and ADRs (`docs/adr/`) |
 
 ## Local development

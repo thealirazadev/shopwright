@@ -25,6 +25,8 @@ Shopify webhooks ─► ingest queue ─► chunk + embed ─► chunks table
 | Module | Owns |
 |---|---|
 | `connectors/shopify` | OAuth (exists), Admin API client split into a read client and a write client, webhooks |
+| `connectors/woocommerce` | Key-request connect flow, REST read client, write client (webhook setup, cancel) |
+| `connectors/stores` | Loads a store's credentials and builds the client for its platform |
 | `ingest` | Product and policy sync, chunking, embedding, re-embedding on change |
 | `rag` | Hybrid retrieval (vector plus keyword), returns chunks with stable source ids |
 | `agent` | The loop, tool definitions, system prompt, guardrails, traces |
