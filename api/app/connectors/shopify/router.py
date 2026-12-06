@@ -1,7 +1,7 @@
 import logging
 
 import httpx
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
 from fastapi.responses import RedirectResponse
 
 from app.config import Settings, get_settings
@@ -9,6 +9,7 @@ from app.connectors.shopify import oauth
 from app.connectors.shopify.service import complete_install
 from app.crypto import get_cipher
 from app.db import get_engine
+from app.ingest.run import sync_after_install
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +38,7 @@ def install(shop: str) -> RedirectResponse:
 
 
 @router.get("/callback")
-def callback(request: Request) -> dict[str, str]:
+def callback(request: Request, background_tasks: BackgroundTasks) -> dict[str, str]:
     settings = get_settings()
     _require_credentials(settings)
     params = dict(request.query_params)
@@ -68,4 +69,6 @@ def callback(request: Request) -> dict[str, str]:
         access_token=access_token,
         scopes=settings.shopify_scopes,
     )
+    # The catalog is searchable only after a full sync; webhooks cover later changes.
+    background_tasks.add_task(sync_after_install, shop)
     return {"status": "connected", "shop": shop, "tenant_id": str(tenant_id)}

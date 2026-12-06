@@ -17,8 +17,13 @@ SECRET = "route-test-secret"
 SHOP = "route-test.myshopify.com"
 
 
+SYNCED: list[str] = []
+
+
 @pytest.fixture
 def client(monkeypatch: pytest.MonkeyPatch, admin_engine: Engine) -> Iterator[TestClient]:
+    SYNCED.clear()
+    monkeypatch.setattr("app.connectors.shopify.router.sync_after_install", SYNCED.append)
     monkeypatch.setenv("SHOPIFY_API_KEY", "key123")
     monkeypatch.setenv("SHOPIFY_API_SECRET", SECRET)
     monkeypatch.setenv("TOKEN_ENCRYPTION_KEY", Fernet.generate_key().decode())
@@ -77,6 +82,7 @@ def test_callback_stores_the_exchanged_token_encrypted(
             text("SELECT access_token FROM stores WHERE shop_domain = :s"), {"s": SHOP}
         ).scalar_one()
     assert b"shpat_route" not in stored
+    assert SYNCED == [SHOP]
 
 
 @pytest.mark.parametrize(
@@ -98,6 +104,7 @@ def test_callback_rejects_tampered_requests(
 
     monkeypatch.setattr(oauth, "exchange_code", never)
     assert client.get("/connect/shopify/callback", params=params).status_code == status
+    assert SYNCED == []
 
 
 def test_a_failed_token_exchange_returns_a_friendly_error(
