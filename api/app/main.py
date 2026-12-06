@@ -8,6 +8,7 @@ from app.connectors.shopify.router import router as shopify_router
 from app.connectors.woocommerce.router import router as woocommerce_router
 from app.dashboard.router import router as dashboard_router
 from app.ingest.webhooks import router as webhook_router
+from app.ingest.woocommerce_webhooks import router as woocommerce_webhook_router
 
 app = FastAPI(title="Shopwright API")
 app.add_middleware(
@@ -19,6 +20,7 @@ app.add_middleware(
 app.include_router(shopify_router)
 app.include_router(woocommerce_router)
 app.include_router(webhook_router)
+app.include_router(woocommerce_webhook_router)
 app.include_router(chat_router)
 app.include_router(approvals_router)
 app.include_router(dashboard_router)
