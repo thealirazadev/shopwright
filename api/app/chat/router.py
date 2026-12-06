@@ -19,6 +19,7 @@ from app.config import get_settings
 from app.connectors.documents import OrderDoc
 from app.connectors.shopify.oauth import valid_shop_domain
 from app.connectors.stores import StoreClient, load_access, read_client
+from app.connectors.woocommerce.connect import valid_store_id
 from app.crypto import get_cipher
 from app.db import get_engine, tenant_connection
 from app.rag.embedder import Embedder, get_embedder
@@ -245,12 +246,14 @@ class SessionResponse(BaseModel):
 
 @router.post("/widget/session", response_model=SessionResponse)
 def widget_session(body: SessionRequest) -> SessionResponse:
-    """Exchange an installed shop's domain for a short-lived widget token.
+    """Exchange an installed store's id for a short-lived widget token.
+
+    The id is the myshopify domain, or for WooCommerce the host and path it was connected with.
 
     Public by design: the widget runs on the storefront, so anyone can chat with a store's
     assistant. The token only binds the session to that one store; it grants no merchant access.
     """
-    if not valid_shop_domain(body.shop):
+    if not (valid_shop_domain(body.shop) or valid_store_id(body.shop)):
         raise HTTPException(status_code=404, detail="unknown store")
     with get_engine().connect() as conn:
         tenant_id = conn.execute(
