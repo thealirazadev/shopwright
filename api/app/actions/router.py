@@ -4,13 +4,13 @@ import uuid
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException
-from sqlalchemy import text
 
 from app.actions import service
 from app.chat import tokens
 from app.config import get_settings
 from app.connectors.documents import normalize_order_number
 from app.connectors.shopify.write import ShopifyWriteClient
+from app.connectors.stores import load_access
 from app.crypto import get_cipher
 from app.db import get_engine, tenant_connection
 
@@ -26,20 +26,16 @@ def merchant_tenant(authorization: Annotated[str, Header()] = "") -> uuid.UUID:
 
 
 class StoreWriter:
-    """Shopify write access for one store, built from its encrypted install token."""
+    """Write access for one store, built from its encrypted credentials."""
 
     def __init__(self, tenant_id: uuid.UUID) -> None:
         with get_engine().connect() as conn:
-            row = conn.execute(
-                text(
-                    "SELECT shop_domain, access_token FROM stores "
-                    "WHERE tenant_id = :t AND access_token IS NOT NULL"
-                ),
-                {"t": tenant_id},
-            ).first()
-        if row is None:
+            access = load_access(conn, get_cipher(), tenant_id=tenant_id)
+        if access is None:
             raise HTTPException(status_code=409, detail="store is not connected")
-        self._client = ShopifyWriteClient(row.shop_domain, get_cipher().decrypt(row.access_token))
+        if access.platform != "shopify":
+            raise HTTPException(status_code=409, detail="this store cannot run cancellations")
+        self._client = ShopifyWriteClient(access.shop, access.credentials)
 
     def find_order_id(self, order_number: str) -> str | None:
         order = self._client.find_order(normalize_order_number(order_number))

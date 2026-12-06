@@ -52,7 +52,9 @@ class DownEmbedder(HashingEmbedder):
 def store(
     monkeypatch: pytest.MonkeyPatch, admin_engine: Engine, tenants: tuple[uuid.UUID, uuid.UUID]
 ) -> Iterator[uuid.UUID]:
-    monkeypatch.setattr(run, "ShopifyReadClient", FakeShopify)
+    monkeypatch.setattr(
+        run, "read_client", lambda access: FakeShopify(access.shop, access.credentials)
+    )
     monkeypatch.setattr(run, "get_cipher", lambda: CIPHER)
     FakeShopify.instances, FakeShopify.fail = [], False
     with admin_engine.begin() as conn:

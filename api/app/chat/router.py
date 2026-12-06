@@ -17,8 +17,8 @@ from app.chat import tokens
 from app.chat.verify_limit import PostgresVerifyLimiter, client_key
 from app.config import get_settings
 from app.connectors.documents import OrderDoc
-from app.connectors.shopify.client import ShopifyReadClient
 from app.connectors.shopify.oauth import valid_shop_domain
+from app.connectors.stores import StoreClient, load_access, read_client
 from app.crypto import get_cipher
 from app.db import get_engine, tenant_connection
 from app.rag.embedder import Embedder, get_embedder
@@ -63,28 +63,20 @@ ORDER_LOOKUP_MAX_DELAY_SECONDS = 2.0
 
 
 class StoreOrders:
-    """Read-only order lookup for one store, built lazily from its encrypted install token."""
+    """Read-only order lookup for one store, built lazily from its encrypted credentials."""
 
     def __init__(self, tenant_id: uuid.UUID) -> None:
         self._tenant_id = tenant_id
-        self._client: ShopifyReadClient | None = None
+        self._client: StoreClient | None = None
 
     def find_order(self, order_number: str) -> OrderDoc | None:
         if self._client is None:
             with get_engine().connect() as conn:
-                row = conn.execute(
-                    text(
-                        "SELECT shop_domain, access_token FROM stores "
-                        "WHERE tenant_id = :t AND access_token IS NOT NULL"
-                    ),
-                    {"t": self._tenant_id},
-                ).first()
-            if row is None:
+                access = load_access(conn, get_cipher(), tenant_id=self._tenant_id)
+            if access is None:
                 return None
-            token = get_cipher().decrypt(row.access_token)
-            self._client = ShopifyReadClient(
-                row.shop_domain,
-                token,
+            self._client = read_client(
+                access,
                 timeout=ORDER_LOOKUP_TIMEOUT_SECONDS,
                 max_retries=ORDER_LOOKUP_RETRIES,
                 max_delay=ORDER_LOOKUP_MAX_DELAY_SECONDS,
