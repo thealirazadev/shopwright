@@ -20,6 +20,10 @@ Host `dist/widget.js` anywhere (a CDN or the API's static files) and add one tag
         data-shop="your-store.myshopify.com" defer></script>
 ```
 
+`data-shop` is the store id: the myshopify domain for Shopify, or the host and path the store
+connected with for WooCommerce (`shop.example.com/store`). The WooCommerce plugin adds this tag
+itself.
+
 ## How it authenticates
 
 1. `POST /v1/widget/session` with the shop domain returns a widget token valid for one hour.
