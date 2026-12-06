@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- An install runs a full catalog and policy sync in the background; before this a new store
+  stayed empty until product webhooks arrived. `python -m app.ingest.run <shop>` runs the same
+  sync on demand or from cron.
+
 ## 0.2.0 - 2026-11-09
 
 - Per-conversation token budget and per-store monthly cost cap; over either, the shopper is

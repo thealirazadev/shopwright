@@ -88,6 +88,11 @@ Product webhooks are HMAC-verified and applied inline instead of through the Red
 one product per call is small. Moving them to the queue is the fix if webhook latency or volume
 requires it.
 
+An install starts one full sync in the background, so a new store's catalog and policies are
+searchable at once instead of filling in one product webhook at a time. Shopify sends no webhook
+when a policy changes, so `python -m app.ingest.run <shop>` is also meant for cron: it repairs
+anything a missed webhook left out, and an unchanged catalog costs no embedding calls.
+
 ## 10. Isolation tests run as the application role
 
 The chat endpoint's tests originally ran as the database superuser, which let one store continue

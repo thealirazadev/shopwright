@@ -77,6 +77,7 @@ cd api
 uv sync
 uv run alembic upgrade head
 uv run uvicorn app.main:app --reload
+uv run python -m app.ingest.run your-store.myshopify.com   # full re-sync (cron this)
 
 cd ../dashboard
 npm install
