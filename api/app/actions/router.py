@@ -11,6 +11,7 @@ from app.config import get_settings
 from app.connectors.documents import normalize_order_number
 from app.connectors.shopify.write import ShopifyWriteClient
 from app.connectors.stores import load_access
+from app.connectors.woocommerce.write import WooCommerceWriteClient
 from app.crypto import get_cipher
 from app.db import get_engine, tenant_connection
 
@@ -33,9 +34,14 @@ class StoreWriter:
             access = load_access(conn, get_cipher(), tenant_id=tenant_id)
         if access is None:
             raise HTTPException(status_code=409, detail="store is not connected")
-        if access.platform != "shopify":
-            raise HTTPException(status_code=409, detail="this store cannot run cancellations")
-        self._client = ShopifyWriteClient(access.shop, access.credentials)
+        self._client: ShopifyWriteClient | WooCommerceWriteClient
+        if access.platform == "woocommerce":
+            key = access.woocommerce_key()
+            self._client = WooCommerceWriteClient(
+                f"https://{access.shop}", key["consumer_key"], key["consumer_secret"]
+            )
+        else:
+            self._client = ShopifyWriteClient(access.shop, access.credentials)
 
     def find_order_id(self, order_number: str) -> str | None:
         order = self._client.find_order(normalize_order_number(order_number))

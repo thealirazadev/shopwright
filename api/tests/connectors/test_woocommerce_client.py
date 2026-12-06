@@ -1,5 +1,4 @@
 import base64
-import json
 from collections.abc import Callable
 from decimal import Decimal
 
@@ -213,73 +212,3 @@ def test_an_unreachable_store_raises_after_retries() -> None:
     with pytest.raises(WooCommerceError, match="unreachable"):
         client_with(handler, waits).list_policies()
     assert len(waits) == 4
-
-
-HOOKS_URL = "https://app.example.com/webhooks/woocommerce?store=shop.example.com/store"
-
-
-def test_replace_webhooks_drops_earlier_hooks_and_adds_one_per_topic() -> None:
-    calls: list[tuple[str, str]] = []
-    created: list[dict[str, object]] = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        calls.append((request.method, request.url.path))
-        if request.method == "GET":
-            return httpx.Response(
-                200,
-                json=[
-                    {"id": 7, "delivery_url": HOOKS_URL},
-                    {"id": 8, "delivery_url": "https://other.example.com/hook"},
-                ],
-            )
-        if request.method == "DELETE":
-            assert request.url.params["force"] == "true"
-            return httpx.Response(200, json={"id": 7})
-        created.append(json.loads(request.content))
-        return httpx.Response(201, json={"id": 9})
-
-    client_with(handler).replace_webhooks(HOOKS_URL, "s3cret")
-
-    assert ("DELETE", "/store/wp-json/wc/v3/webhooks/7") in calls
-    assert ("DELETE", "/store/wp-json/wc/v3/webhooks/8") not in calls
-    assert [hook["topic"] for hook in created] == [
-        "product.created",
-        "product.updated",
-        "product.deleted",
-    ]
-    assert all(h["delivery_url"] == HOOKS_URL and h["secret"] == "s3cret" for h in created)
-
-
-@pytest.mark.parametrize(
-    "failure",
-    [
-        lambda request: httpx.Response(503),
-        lambda request: (_ for _ in ()).throw(httpx.ReadTimeout("slow", request=request)),
-    ],
-    ids=["503", "read-timeout"],
-)
-def test_webhook_creation_is_not_retried_once_it_may_have_run(failure: Handler) -> None:
-    posts: list[int] = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        if request.method == "GET":
-            return httpx.Response(200, json=[])
-        posts.append(1)
-        return failure(request)
-
-    with pytest.raises(WooCommerceError):
-        client_with(handler).replace_webhooks(HOOKS_URL, "s3cret")
-    assert posts == [1]
-
-
-def test_webhook_creation_is_retried_when_throttled() -> None:
-    replies = iter([httpx.Response(429, headers={"Retry-After": "2"})])
-    waits: list[float] = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        if request.method == "GET":
-            return httpx.Response(200, json=[])
-        return next(replies, httpx.Response(201, json={}))
-
-    client_with(handler, waits).replace_webhooks(HOOKS_URL, "s3cret")
-    assert waits == [2.0]

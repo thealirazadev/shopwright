@@ -11,7 +11,7 @@ from sqlalchemy import Engine, text
 from app.config import get_settings
 from app.connectors.shopify.oauth import sign_state
 from app.connectors.woocommerce import connect, router
-from app.connectors.woocommerce.client import WooCommerceClient
+from app.connectors.woocommerce.write import WooCommerceWriteClient
 from app.crypto import TokenCipher
 from app.main import app
 
@@ -150,7 +150,7 @@ def test_finish_connect_saves_the_key_only_after_the_store_accepts_it(
     monkeypatch.setenv("APP_URL", "https://app.example.com")
     get_settings.cache_clear()
     monkeypatch.setattr(router, "get_cipher", lambda: TokenCipher(KEY))
-    monkeypatch.setattr(router, "WooCommerceClient", Store)
+    monkeypatch.setattr(router, "WooCommerceWriteClient", Store)
     monkeypatch.setattr(router, "get_engine", lambda: admin_engine)
     monkeypatch.setattr(router, "sync_after_install", synced.append)
 
@@ -182,8 +182,8 @@ def test_finish_connect_saves_nothing_when_the_store_refuses_the_key(
 
     monkeypatch.setattr(
         router,
-        "WooCommerceClient",
-        lambda *args: WooCommerceClient(
+        "WooCommerceWriteClient",
+        lambda *args: WooCommerceWriteClient(
             *args, http=httpx.Client(transport=httpx.MockTransport(refuse))
         ),
     )

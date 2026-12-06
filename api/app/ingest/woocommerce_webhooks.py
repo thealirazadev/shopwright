@@ -13,8 +13,9 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 
 from app.connectors.stores import StoreAccess, load_access
-from app.connectors.woocommerce.client import WEBHOOK_TOPICS, listed, product_from_rest
+from app.connectors.woocommerce.client import listed, product_from_rest
 from app.connectors.woocommerce.connect import valid_store_id
+from app.connectors.woocommerce.write import WEBHOOK_TOPICS
 from app.crypto import get_cipher
 from app.db import get_engine, tenant_connection
 from app.ingest.sync import delete_product, upsert_product
