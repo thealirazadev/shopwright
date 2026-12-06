@@ -7,9 +7,7 @@ client that the agent package is not allowed to import.
 import logging
 import time
 from collections.abc import Callable, Iterator
-from datetime import UTC, datetime
 from decimal import Decimal
-from email.utils import parsedate_to_datetime
 from typing import Any
 
 import httpx
@@ -21,6 +19,7 @@ from app.connectors.documents import (
     StoreError,
     normalize_order_number,
 )
+from app.connectors.http import retry_after_seconds
 
 logger = logging.getLogger(__name__)
 
@@ -113,30 +112,6 @@ def order_from_graphql(node: dict[str, Any]) -> OrderDoc:
     )
 
 
-def _retry_after_seconds(value: str | None) -> float | None:
-    """Seconds to wait from a Retry-After header: delta-seconds or an HTTP date.
-
-    Returns None when the header is missing or unreadable, so the caller falls back to its
-    own backoff instead of failing the request over a header.
-    """
-    if not value:
-        return None
-    value = value.strip()
-    try:
-        seconds = float(value)
-    except ValueError:
-        try:
-            when = parsedate_to_datetime(value)
-        except (TypeError, ValueError):
-            return None
-        if when.tzinfo is None:
-            when = when.replace(tzinfo=UTC)
-        seconds = (when - datetime.now(UTC)).total_seconds()
-    if seconds != seconds:  # NaN
-        return None
-    return max(seconds, 0.0)
-
-
 def _amount(money: dict[str, Any] | None) -> Decimal | None:
     if not money or money.get("amount") is None:
         return None
@@ -176,7 +151,7 @@ class ShopifyReadClient:
             self._http.close()
 
     def _wait(self, attempt: int, retry_after: str | None = None) -> None:
-        delay = _retry_after_seconds(retry_after)
+        delay = retry_after_seconds(retry_after)
         if delay is None:
             delay = 0.5 * 2**attempt
         self._sleep(min(delay, self._max_delay))
