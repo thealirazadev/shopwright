@@ -18,6 +18,8 @@ class Settings(BaseSettings):
     shopify_api_key: str = ""
     shopify_api_secret: str = ""
     shopify_scopes: str = "read_products,read_content,read_orders,write_orders"
+    # Signs the state that ties a WooCommerce key request to one store (any long random string).
+    woocommerce_connect_secret: str = ""
 
     # Fernet key encrypting store access tokens at rest (see .env.example).
     token_encryption_key: str = ""
