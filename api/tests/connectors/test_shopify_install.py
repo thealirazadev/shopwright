@@ -1,7 +1,7 @@
 from cryptography.fernet import Fernet
 from sqlalchemy import Engine, text
 
-from app.connectors.shopify.service import complete_install
+from app.connectors.stores import complete_install
 from app.crypto import TokenCipher
 
 

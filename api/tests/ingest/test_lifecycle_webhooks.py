@@ -19,7 +19,8 @@ from app.actions.router import StoreWriter
 from app.chat.privacy import redact_customer
 from app.chat.router import StoreOrders
 from app.config import get_settings
-from app.connectors.shopify.service import complete_install, mark_uninstalled, redact_shop
+from app.connectors.shopify.service import mark_uninstalled, redact_shop
+from app.connectors.stores import complete_install
 from app.crypto import get_cipher
 from app.db import tenant_connection
 from app.main import app

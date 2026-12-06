@@ -6,7 +6,7 @@ from fastapi.responses import RedirectResponse
 
 from app.config import Settings, get_settings
 from app.connectors.shopify import oauth
-from app.connectors.shopify.service import complete_install
+from app.connectors.stores import complete_install
 from app.crypto import get_cipher
 from app.db import get_engine
 from app.ingest.run import sync_after_install
