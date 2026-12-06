@@ -5,6 +5,7 @@ from app.actions.router import router as approvals_router
 from app.chat.router import router as chat_router
 from app.config import get_settings
 from app.connectors.shopify.router import router as shopify_router
+from app.connectors.woocommerce.router import router as woocommerce_router
 from app.dashboard.router import router as dashboard_router
 from app.ingest.webhooks import router as webhook_router
 
@@ -16,6 +17,7 @@ app.add_middleware(
     allow_headers=["Authorization", "Content-Type"],
 )
 app.include_router(shopify_router)
+app.include_router(woocommerce_router)
 app.include_router(webhook_router)
 app.include_router(chat_router)
 app.include_router(approvals_router)
