@@ -11,7 +11,7 @@ from app.connectors.documents import StoreError
 from app.connectors.shopify.oauth import sign_state, verify_state
 from app.connectors.stores import complete_install
 from app.connectors.woocommerce import connect
-from app.connectors.woocommerce.client import WooCommerceClient
+from app.connectors.woocommerce.write import WooCommerceWriteClient
 from app.crypto import get_cipher
 from app.db import get_engine
 from app.ingest.run import sync_after_install
@@ -73,7 +73,7 @@ def finish_connect(store: str, consumer_key: str, consumer_secret: str) -> None:
     fails, so a forged callback cannot replace a connected store's key.
     """
     webhook_secret = secrets.token_urlsafe(32)
-    client = WooCommerceClient(f"https://{store}", consumer_key, consumer_secret)
+    client = WooCommerceWriteClient(f"https://{store}", consumer_key, consumer_secret)
     try:
         client.replace_webhooks(connect.webhook_url(get_settings().app_url, store), webhook_secret)
     except StoreError as exc:

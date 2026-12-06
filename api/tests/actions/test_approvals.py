@@ -1,15 +1,20 @@
+import json
 import uuid
 from collections.abc import Iterator
 from typing import ClassVar
 
 import pytest
+from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine, text
 
-from app.actions.router import writer_factory
+from app.actions.router import StoreWriter, writer_factory
 from app.chat import tokens
 from app.config import get_settings
 from app.connectors.shopify.client import ShopifyError
+from app.connectors.stores import complete_install
+from app.connectors.woocommerce.write import WooCommerceWriteClient
+from app.crypto import TokenCipher
 from app.main import app
 
 pytestmark = pytest.mark.usefixtures("clean_catalog")
@@ -124,3 +129,26 @@ def test_widget_tokens_cannot_use_the_merchant_api(
     widget = {"Authorization": f"Bearer {tokens.issue(tenants[0], SECRET)}"}
 
     assert client.get("/v1/admin/proposals", headers=widget).status_code == 401
+
+
+def test_the_store_writer_matches_the_store_platform(
+    monkeypatch: pytest.MonkeyPatch, admin_engine: Engine
+) -> None:
+    cipher = TokenCipher(Fernet.generate_key().decode())
+    credentials = {"consumer_key": "ck", "consumer_secret": "cs", "webhook_secret": "s"}
+    tenant = complete_install(
+        admin_engine,
+        cipher,
+        shop="writer.example.com",
+        access_token=json.dumps(credentials),
+        scopes="read_write",
+        platform="woocommerce",
+    )
+    monkeypatch.setattr("app.actions.router.get_engine", lambda: admin_engine)
+    monkeypatch.setattr("app.actions.router.get_cipher", lambda: cipher)
+
+    writer = StoreWriter(tenant)
+    try:
+        assert isinstance(writer._client, WooCommerceWriteClient)
+    finally:
+        writer.close()

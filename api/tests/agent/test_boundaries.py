@@ -1,6 +1,6 @@
 """The agent must not be able to change an order, even if prompted to.
 
-Writes live in app.connectors.shopify.write and app.actions; nothing the agent
+Writes live in the connectors' write modules and app.actions; nothing the agent
 or the chat API imports may reach them. This is the code-level half of the
 "proposals only" guarantee in docs/architecture.md.
 """
@@ -9,7 +9,7 @@ import ast
 from pathlib import Path
 
 APP = Path(__file__).parents[2] / "app"
-FORBIDDEN = ("app.connectors.shopify.write", "app.actions")
+FORBIDDEN = ("app.connectors.shopify.write", "app.connectors.woocommerce.write", "app.actions")
 
 
 def imports_of(path: Path) -> set[str]:

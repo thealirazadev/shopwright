@@ -1,9 +1,10 @@
 """Merchant decisions on agent proposals. The only path to a write on the store.
 
 Approval is one conditional update (pending -> approved), so two clicks or two
-tabs approve once. Cancellations then run through the Shopify write client.
-Refunds and returns are recorded as approved for the merchant to complete in
-Shopify admin: amounts and restocking need a person's judgement in v1.
+tabs approve once. Cancellations then run through the store's write client; a
+WooCommerce store cancels only unpaid orders, since WooCommerce does not refund on
+cancel. Refunds and returns are recorded as approved for the merchant to complete in
+their store admin: amounts and restocking need a person's judgement in v1.
 """
 
 import logging
