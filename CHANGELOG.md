@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- WooCommerce stores: a WordPress plugin connects the store through WooCommerce's key request,
+  embeds the widget, serves store policies, and revokes access on disconnect. The API syncs the
+  catalog, keeps it fresh from signed product webhooks, reads orders for verified shoppers, and
+  runs approved cancellations of unpaid orders. Not yet tried against a live store.
+
 - An install runs a full catalog and policy sync in the background; before this a new store
   stayed empty until product webhooks arrived. `python -m app.ingest.run <shop>` runs the same
   sync on demand or from cron.
