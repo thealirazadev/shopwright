@@ -7,7 +7,7 @@ import pytest
 from sqlalchemy import Connection, Engine, text
 
 from app.agent.tools import MAX_VERIFY_ATTEMPTS, ToolContext, ToolInputError, run_tool
-from app.connectors.shopify.client import OrderDoc
+from app.connectors.documents import OrderDoc
 from app.db import tenant_connection
 from app.rag.embedder import HashingEmbedder
 

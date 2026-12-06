@@ -7,13 +7,20 @@ client that the agent package is not allowed to import.
 import logging
 import time
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
 from email.utils import parsedate_to_datetime
 from typing import Any
 
 import httpx
+
+from app.connectors.documents import (
+    OrderDoc,
+    PolicyDoc,
+    ProductDoc,
+    StoreError,
+    normalize_order_number,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -52,97 +59,58 @@ query Order($q: String!) {
 """
 
 
-class ShopifyError(Exception):
+class ShopifyError(StoreError):
     pass
 
 
-@dataclass(frozen=True)
-class ProductDoc:
-    external_id: str
-    title: str
-    description_html: str
-    handle: str
-    price_min: Decimal | None
-    price_max: Decimal | None
-    available: bool
-
-    @classmethod
-    def from_graphql(cls, node: dict[str, Any]) -> "ProductDoc":
-        prices = node.get("priceRangeV2") or {}
-        in_stock = not node.get("tracksInventory") or (node.get("totalInventory") or 0) > 0
-        return cls(
-            external_id=node["id"],
-            title=node["title"],
-            description_html=node.get("descriptionHtml") or "",
-            handle=node.get("handle") or "",
-            price_min=_amount(prices.get("minVariantPrice")),
-            price_max=_amount(prices.get("maxVariantPrice")),
-            available=node.get("status") == "ACTIVE" and in_stock,
-        )
-
-    @classmethod
-    def from_webhook(cls, payload: dict[str, Any]) -> "ProductDoc":
-        variants = payload.get("variants") or []
-        prices = [Decimal(str(v["price"])) for v in variants if v.get("price") is not None]
-        in_stock = any(
-            v.get("inventory_management") is None or (v.get("inventory_quantity") or 0) > 0
-            for v in variants
-        )
-        return cls(
-            external_id=payload["admin_graphql_api_id"],
-            title=payload["title"],
-            description_html=payload.get("body_html") or "",
-            handle=payload.get("handle") or "",
-            price_min=min(prices) if prices else None,
-            price_max=max(prices) if prices else None,
-            available=payload.get("status") == "active" and in_stock,
-        )
+def product_from_graphql(node: dict[str, Any]) -> ProductDoc:
+    prices = node.get("priceRangeV2") or {}
+    in_stock = not node.get("tracksInventory") or (node.get("totalInventory") or 0) > 0
+    return ProductDoc(
+        external_id=node["id"],
+        title=node["title"],
+        description_html=node.get("descriptionHtml") or "",
+        handle=node.get("handle") or "",
+        price_min=_amount(prices.get("minVariantPrice")),
+        price_max=_amount(prices.get("maxVariantPrice")),
+        available=node.get("status") == "ACTIVE" and in_stock,
+    )
 
 
-@dataclass(frozen=True)
-class PolicyDoc:
-    kind: str
-    title: str
-    body_html: str
-    url: str | None
+def product_from_webhook(payload: dict[str, Any]) -> ProductDoc:
+    variants = payload.get("variants") or []
+    prices = [Decimal(str(v["price"])) for v in variants if v.get("price") is not None]
+    in_stock = any(
+        v.get("inventory_management") is None or (v.get("inventory_quantity") or 0) > 0
+        for v in variants
+    )
+    return ProductDoc(
+        external_id=payload["admin_graphql_api_id"],
+        title=payload["title"],
+        description_html=payload.get("body_html") or "",
+        handle=payload.get("handle") or "",
+        price_min=min(prices) if prices else None,
+        price_max=max(prices) if prices else None,
+        available=payload.get("status") == "active" and in_stock,
+    )
 
 
-@dataclass(frozen=True)
-class OrderDoc:
-    external_id: str
-    number: str
-    email: str
-    created_at: str
-    financial_status: str
-    fulfillment_status: str
-    total: str
-    currency: str
-    items: list[dict[str, Any]]
-    tracking: list[dict[str, Any]]
-
-    @classmethod
-    def from_graphql(cls, node: dict[str, Any]) -> "OrderDoc":
-        money = node["totalPriceSet"]["shopMoney"]
-        return cls(
-            external_id=node["id"],
-            number=normalize_order_number(node["name"]),
-            email=node.get("email") or "",
-            created_at=node["createdAt"],
-            financial_status=node.get("displayFinancialStatus") or "",
-            fulfillment_status=node.get("displayFulfillmentStatus") or "",
-            total=str(money["amount"]),
-            currency=money["currencyCode"],
-            items=[
-                {"title": i["title"], "quantity": i["quantity"]} for i in node["lineItems"]["nodes"]
-            ],
-            tracking=[
-                t for f in node.get("fulfillments") or [] for t in f.get("trackingInfo") or []
-            ],
-        )
-
-
-def normalize_order_number(raw: str) -> str:
-    return raw.strip().lstrip("#").strip()
+def order_from_graphql(node: dict[str, Any]) -> OrderDoc:
+    money = node["totalPriceSet"]["shopMoney"]
+    return OrderDoc(
+        external_id=node["id"],
+        number=normalize_order_number(node["name"]),
+        email=node.get("email") or "",
+        created_at=node["createdAt"],
+        financial_status=node.get("displayFinancialStatus") or "",
+        fulfillment_status=node.get("displayFulfillmentStatus") or "",
+        total=str(money["amount"]),
+        currency=money["currencyCode"],
+        items=[
+            {"title": i["title"], "quantity": i["quantity"]} for i in node["lineItems"]["nodes"]
+        ],
+        tracking=[t for f in node.get("fulfillments") or [] for t in f.get("trackingInfo") or []],
+    )
 
 
 def _retry_after_seconds(value: str | None) -> float | None:
@@ -271,7 +239,7 @@ class ShopifyReadClient:
         while True:
             page = self._query(PRODUCTS_QUERY, {"cursor": cursor})["products"]
             for node in page["nodes"]:
-                yield ProductDoc.from_graphql(node)
+                yield product_from_graphql(node)
             if not page["pageInfo"]["hasNextPage"]:
                 return
             cursor = page["pageInfo"]["endCursor"]
@@ -293,6 +261,6 @@ class ShopifyReadClient:
         nodes = self._query(ORDER_QUERY, {"q": f"name:#{number}"})["orders"]["nodes"]
         if not nodes:
             return None
-        order = OrderDoc.from_graphql(nodes[0])
+        order = order_from_graphql(nodes[0])
         # Search is not an exact lookup; never hand back a different order than was asked for.
         return order if order.number.casefold() == number.casefold() else None

@@ -16,7 +16,8 @@ from app.agent.tools import OrderSource, ToolContext, restore_sources
 from app.chat import tokens
 from app.chat.verify_limit import PostgresVerifyLimiter, client_key
 from app.config import get_settings
-from app.connectors.shopify.client import OrderDoc, ShopifyReadClient
+from app.connectors.documents import OrderDoc
+from app.connectors.shopify.client import ShopifyReadClient
 from app.connectors.shopify.oauth import valid_shop_domain
 from app.crypto import get_cipher
 from app.db import get_engine, tenant_connection

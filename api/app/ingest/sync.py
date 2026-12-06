@@ -13,7 +13,7 @@ from typing import Protocol
 
 from sqlalchemy import Connection, Engine, text
 
-from app.connectors.shopify.client import PolicyDoc, ProductDoc
+from app.connectors.documents import PolicyDoc, ProductDoc
 from app.db import tenant_connection
 from app.ingest.chunking import content_hash, html_to_text, product_text, split_text
 from app.rag.embedder import Embedder, EmbeddingError, to_pgvector
@@ -118,7 +118,7 @@ def upsert_product(
     ).scalar_one()
     if existing is not None and existing.content_hash == digest:
         return False
-    url = f"https://{shop}/products/{doc.handle}" if doc.handle else None
+    url = doc.url or (f"https://{shop}/products/{doc.handle}" if doc.handle else None)
     _replace_chunks(conn, tenant_id, "product", product_id, doc.title, url, body, embedder)
     return True
 

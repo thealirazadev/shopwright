@@ -1,4 +1,4 @@
-"""Merchant decisions on agent proposals. The only path to a Shopify write.
+"""Merchant decisions on agent proposals. The only path to a write on the store.
 
 Approval is one conditional update (pending -> approved), so two clicks or two
 tabs approve once. Cancellations then run through the Shopify write client.
@@ -12,7 +12,7 @@ from typing import Any, Protocol
 
 from sqlalchemy import Connection, text
 
-from app.connectors.shopify.client import ShopifyError
+from app.connectors.documents import StoreError
 
 logger = logging.getLogger(__name__)
 
@@ -77,9 +77,9 @@ def approve(conn: Connection, proposal_id: uuid.UUID, decided_by: str, writer: O
     try:
         order_id = writer.find_order_id(row.order_ref)
         if order_id is None:
-            raise ShopifyError("order not found")
+            raise StoreError("order not found")
         writer.cancel_order(order_id)
-    except ShopifyError as exc:
+    except StoreError as exc:
         logger.warning("actions.execute_failed", extra={"proposal_id": str(proposal_id)})
         conn.execute(
             text(

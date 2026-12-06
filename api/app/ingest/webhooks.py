@@ -21,7 +21,7 @@ from sqlalchemy import text
 
 from app.chat.privacy import customer_conversations, redact_customer
 from app.config import get_settings
-from app.connectors.shopify.client import ProductDoc
+from app.connectors.shopify.client import product_from_webhook
 from app.connectors.shopify.service import mark_uninstalled, redact_shop
 from app.db import get_engine, tenant_connection
 from app.ingest.sync import delete_product, upsert_product
@@ -60,7 +60,7 @@ def _apply(topic: str, shop: str, payload: dict[str, Any]) -> None:
         if topic == "products/delete":
             delete_product(conn, f"gid://shopify/Product/{payload['id']}")
         else:
-            upsert_product(conn, tenant_id, shop, ProductDoc.from_webhook(payload), get_embedder())
+            upsert_product(conn, tenant_id, shop, product_from_webhook(payload), get_embedder())
 
 
 def _signed_shop(topic: str, payload: dict[str, Any]) -> str:

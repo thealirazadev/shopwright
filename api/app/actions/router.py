@@ -9,7 +9,7 @@ from sqlalchemy import text
 from app.actions import service
 from app.chat import tokens
 from app.config import get_settings
-from app.connectors.shopify.client import normalize_order_number
+from app.connectors.documents import normalize_order_number
 from app.connectors.shopify.write import ShopifyWriteClient
 from app.crypto import get_cipher
 from app.db import get_engine, tenant_connection

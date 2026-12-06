@@ -2,7 +2,7 @@ import hashlib
 import re
 from html.parser import HTMLParser
 
-from app.connectors.shopify.client import ProductDoc
+from app.connectors.documents import ProductDoc
 
 # About 400 tokens of English per chunk.
 MAX_CHARS = 1600
