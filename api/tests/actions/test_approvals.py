@@ -92,7 +92,8 @@ def test_a_failed_write_is_recorded_not_retried_silently(
 
     response = client.post(f"/v1/admin/proposals/{pid}/approve", headers=merchant(tenants[0]))
 
-    assert response.json() == {"status": "failed"}
+    # The approvals queue lists pending proposals only, so the reply carries the reason.
+    assert response.json() == {"status": "failed", "error": "order already fulfilled"}
     with admin_engine.connect() as conn:
         error = conn.execute(text("SELECT execution_error FROM action_proposals")).scalar()
     assert error == "order already fulfilled"

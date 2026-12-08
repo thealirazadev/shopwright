@@ -5,7 +5,7 @@ import { Empty, ErrorLine, useLoad, when } from "./ui";
 const OUTCOME: Record<string, string> = {
   executed: "Approved and done in your store.",
   approved: "Approved. Complete it in your store admin.",
-  failed: "Approved, but the store refused it. See the error below.",
+  failed: "Approved, but the store refused it",
   rejected: "Rejected.",
 };
 
@@ -20,12 +20,14 @@ export function Approvals({ token, onError }: { token: string; onError: (e: unkn
     setBusy(p.id);
     setMessage("");
     try {
-      const result = await api<{ status: string }>(
+      const result = await api<{ status: string; error?: string }>(
         token,
         `/v1/admin/proposals/${p.id}/${decision}`,
         "POST",
       );
-      setMessage(`Order ${p.order_ref}: ${OUTCOME[result.status] ?? result.status}`);
+      // A failed proposal leaves this pending list, so the store's reason is shown here.
+      const outcome = OUTCOME[result.status] ?? result.status;
+      setMessage(`Order ${p.order_ref}: ${result.error ? `${outcome}: ${result.error}` : outcome}`);
     } catch (e) {
       onError(e);
       setMessage(e instanceof Error ? e.message : "Something went wrong");
@@ -49,7 +51,6 @@ export function Approvals({ token, onError }: { token: string; onError: (e: unkn
             <span className="text-xs text-neutral-500">{when(p.created_at)}</span>
           </div>
           <p className="mt-1 text-sm text-neutral-700">{p.reason}</p>
-          {p.execution_error && <p className="mt-1 text-sm text-red-700">{p.execution_error}</p>}
           <div className="mt-3 flex gap-2">
             <button
               className="rounded-md bg-neutral-900 px-3 py-1.5 text-sm text-white disabled:opacity-50"

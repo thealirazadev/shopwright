@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- The dashboard shows why a store refused an approved cancellation. The approve endpoint now
+  returns the store's reason as `error` with a `failed` status; the screen pointed to an error
+  "below" that never appeared, because a failed proposal leaves the pending list.
+
 - Keyword search keeps accented and non-Latin words whole. The query was cut down to ASCII
   letters and digits, so "größe" searched for "gr" and "e", "café" for "caf", and a question in
   Thai, Arabic, or Japanese had no keyword terms at all; it only matched when the embedding

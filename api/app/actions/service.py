@@ -57,8 +57,10 @@ def reject(conn: Connection, proposal_id: uuid.UUID, decided_by: str) -> None:
         raise ProposalNotPending(str(proposal_id))
 
 
-def approve(conn: Connection, proposal_id: uuid.UUID, decided_by: str, writer: OrderWriter) -> str:
-    """Approve once, then execute. Returns the final status."""
+def approve(
+    conn: Connection, proposal_id: uuid.UUID, decided_by: str, writer: OrderWriter
+) -> tuple[str, str | None]:
+    """Approve once, then execute. Returns the final status and, if it failed, the error."""
     row = conn.execute(
         text(
             """
@@ -73,7 +75,7 @@ def approve(conn: Connection, proposal_id: uuid.UUID, decided_by: str, writer: O
     if row is None:
         raise ProposalNotPending(str(proposal_id))
     if row.kind != "cancel":
-        return "approved"
+        return "approved", None
 
     try:
         order_id = writer.find_order_id(row.order_ref)
@@ -82,16 +84,17 @@ def approve(conn: Connection, proposal_id: uuid.UUID, decided_by: str, writer: O
         writer.cancel_order(order_id)
     except StoreError as exc:
         logger.warning("actions.execute_failed", extra={"proposal_id": str(proposal_id)})
+        error = str(exc)[:500]
         conn.execute(
             text(
                 "UPDATE action_proposals SET status = 'failed', execution_error = :err "
                 "WHERE id = :id"
             ),
-            {"id": proposal_id, "err": str(exc)[:500]},
+            {"id": proposal_id, "err": error},
         )
-        return "failed"
+        return "failed", error
     conn.execute(
         text("UPDATE action_proposals SET status = 'executed' WHERE id = :id"),
         {"id": proposal_id},
     )
-    return "executed"
+    return "executed", None
