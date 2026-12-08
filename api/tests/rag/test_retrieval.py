@@ -1,4 +1,5 @@
 import uuid
+from collections.abc import Sequence
 from decimal import Decimal
 
 import pytest
@@ -7,8 +8,8 @@ from sqlalchemy import Engine
 from app.connectors.documents import PolicyDoc, ProductDoc
 from app.db import tenant_connection
 from app.ingest.sync import upsert_policy, upsert_product
-from app.rag.embedder import HashingEmbedder
-from app.rag.retrieval import search
+from app.rag.embedder import EmbeddingError, HashingEmbedder, InputType
+from app.rag.retrieval import _or_query, search
 
 pytestmark = pytest.mark.usefixtures("clean_catalog")
 
@@ -95,3 +96,41 @@ def test_source_type_filter_returns_only_policies(
         hits = search(conn, "how do returns work", HashingEmbedder(), source_type="policy")
 
     assert [hit.title for hit in hits] == ["Refund policy"]
+
+
+class DownEmbedder:
+    """The embedding API is down, so only the keyword ranking runs."""
+
+    def embed(self, texts: Sequence[str], *, input_type: InputType) -> list[list[float]]:
+        raise EmbeddingError("down")
+
+
+def test_keyword_terms_keep_letters_beyond_ascii() -> None:
+    assert _or_query("Größe M, café crème?") == "größe | m | café | crème"
+    assert _or_query("連衣裙 in rot") == "連衣裙 | in | rot"
+    assert _or_query("snake_case & (x|y)") == "snake | case | x | y"
+    # Combining marks stay in their word, as Postgres keeps them; decomposed accents compose.
+    assert _or_query("สวัสดี ครับ") == "สวัสดี | ครับ"
+    assert _or_query("cafe\u0301") == "café"
+
+
+def test_keyword_search_finds_words_with_accents(
+    app_engine: Engine, tenants: tuple[uuid.UUID, uuid.UUID]
+) -> None:
+    tenant = tenants[0]
+    seed(
+        app_engine,
+        tenant,
+        {
+            "Lederjacke": "Weiche Lederjacke, Größe M bis XL.",
+            "Café Table": "Round bistro table for two.",
+            "Garden Hose": "Fifty foot expandable hose.",
+        },
+    )
+
+    with tenant_connection(app_engine, tenant) as conn:
+        size = search(conn, "welche größe", DownEmbedder())
+        cafe = search(conn, "café", DownEmbedder())
+
+    assert [hit.title for hit in size] == ["Lederjacke"]
+    assert [hit.title for hit in cafe] == ["Café Table"]
