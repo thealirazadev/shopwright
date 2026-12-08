@@ -2,7 +2,8 @@
 
 Each store signs its deliveries with its own secret, saved with its key, so the store is
 looked up before the signature can be checked. A product that is no longer published or is
-hidden from the catalog is removed, the same as a deleted one.
+hidden from the catalog is removed, the same as a deleted one. Deliveries for a variation are
+not catalog products (``listed``) and add nothing.
 """
 
 import json

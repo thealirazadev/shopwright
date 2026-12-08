@@ -92,6 +92,18 @@ def test_a_product_shoppers_can_no_longer_find_is_removed(
     assert titles(admin_engine) == []
 
 
+def test_a_variation_is_not_listed_as_a_product_of_its_own(
+    client: TestClient, admin_engine: Engine
+) -> None:
+    # WooCommerce sends product.created and product.updated for each variation too, with the
+    # variation as the payload. Its parent is the product shoppers find in the catalog.
+    post(client, "product.created", product(type="variable", price="40.00"))
+    variation = product(id=43, type="variation", parent_id=42, name="Rain Jacket - Large")
+
+    assert post(client, "product.updated", variation) == 200
+    assert titles(admin_engine) == ["Rain Jacket"]
+
+
 @pytest.mark.parametrize(
     ("kwargs", "status"),
     [

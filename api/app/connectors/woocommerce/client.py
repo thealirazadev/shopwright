@@ -38,8 +38,16 @@ class WooCommerceError(StoreError):
 
 
 def listed(item: dict[str, Any]) -> bool:
-    """Whether shoppers can find the product: published and not hidden from the catalog."""
-    return item.get("status") == "publish" and item.get("catalog_visibility") != "hidden"
+    """Whether shoppers can find the product: published and not hidden from the catalog.
+
+    A variation is never listed on its own. WooCommerce sends product webhooks for variations
+    too, with the variation as the payload; its parent is the catalog product.
+    """
+    return (
+        item.get("type") != "variation"
+        and item.get("status") == "publish"
+        and item.get("catalog_visibility") != "hidden"
+    )
 
 
 def product_from_rest(item: dict[str, Any]) -> ProductDoc:
