@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Citation links follow a product or policy to its new address. The link is not part of the
+  content hash, so a renamed product handle, a new WooCommerce permalink base, or a moved policy
+  page kept sending shoppers to the old address until the text itself changed. The new link is
+  written to the existing chunks without embedding them again.
+
 - A WooCommerce variation is no longer indexed as a product of its own. WooCommerce sends
   product webhooks for each variation, so editing one added a duplicate like "Rain Jacket -
   Large" to search results until the next full sync removed it. Its parent stays the catalog
