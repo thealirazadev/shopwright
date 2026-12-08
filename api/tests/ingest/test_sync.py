@@ -1,5 +1,6 @@
 import uuid
 from collections.abc import Iterator, Sequence
+from dataclasses import replace
 from decimal import Decimal
 
 import pytest
@@ -104,6 +105,48 @@ def test_policies_are_chunked_with_their_url(
         url = conn.execute(text("SELECT url FROM chunks WHERE source_type = 'policy'")).scalar()
 
     assert url == policy.url
+
+
+def chunk_urls(engine: Engine, tenant: uuid.UUID, source_type: str) -> list[str | None]:
+    with tenant_connection(engine, tenant) as conn:
+        rows = conn.execute(
+            text("SELECT url FROM chunks WHERE source_type = :type"), {"type": source_type}
+        )
+        return list(rows.scalars())
+
+
+def test_a_new_product_link_reaches_its_chunks_without_re_embedding(
+    app_engine: Engine, tenants: tuple[uuid.UUID, uuid.UUID]
+) -> None:
+    # A renamed handle or a new permalink base changes only the link shoppers are sent to.
+    tenant = tenants[0]
+    embedder = CountingEmbedder()
+    with tenant_connection(app_engine, tenant) as conn:
+        upsert_product(conn, tenant, SHOP, product(1), embedder)
+    with tenant_connection(app_engine, tenant) as conn:
+        moved = replace(product(1), handle="organic-tee")
+        assert upsert_product(conn, tenant, SHOP, moved, embedder) is False
+
+    assert chunk_urls(app_engine, tenant, "product") == [f"https://{SHOP}/products/organic-tee"]
+    assert embedder.calls == 1
+
+
+def test_a_new_policy_link_reaches_its_chunks_without_re_embedding(
+    app_engine: Engine, tenants: tuple[uuid.UUID, uuid.UUID]
+) -> None:
+    tenant = tenants[0]
+    embedder = CountingEmbedder()
+    old = policy("REFUND_POLICY", "Returns accepted within 30 days.")
+    new = replace(old, url=f"https://{SHOP}/pages/returns")
+    with tenant_connection(app_engine, tenant) as conn:
+        upsert_policy(conn, tenant, old, embedder)
+    with tenant_connection(app_engine, tenant) as conn:
+        assert upsert_policy(conn, tenant, new, embedder) is False
+        stored = conn.execute(text("SELECT url FROM policies")).scalar()
+
+    assert stored == new.url
+    assert chunk_urls(app_engine, tenant, "policy") == [new.url]
+    assert embedder.calls == 1
 
 
 class FakeClient:

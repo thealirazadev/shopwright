@@ -1,8 +1,8 @@
 """Keep products, policies, and their chunks in step with the store.
 
-A source is re-chunked and re-embedded only when its content hash changes. If
-the embedding call fails, chunks are stored with a NULL embedding so text
-search still works, and embed_missing fills them in later.
+A source is re-chunked and re-embedded only when its content hash changes; a new link alone
+is written to its chunks without embedding again. If the embedding call fails, chunks are
+stored with a NULL embedding so text search still works, and embed_missing fills them in later.
 """
 
 import logging
@@ -116,11 +116,25 @@ def upsert_product(
             "hash": digest,
         },
     ).scalar_one()
-    if existing is not None and existing.content_hash == digest:
-        return False
     url = doc.url or (f"https://{shop}/products/{doc.handle}" if doc.handle else None)
+    if existing is not None and existing.content_hash == digest:
+        _relink_chunks(conn, "product", product_id, url)
+        return False
     _replace_chunks(conn, tenant_id, "product", product_id, doc.title, url, body, embedder)
     return True
+
+
+def _relink_chunks(
+    conn: Connection, source_type: str, source_id: uuid.UUID, url: str | None
+) -> None:
+    """Point unchanged chunks at the source's current link; the link is not in the hash."""
+    conn.execute(
+        text(
+            "UPDATE chunks SET url = :url WHERE source_type = :type AND source_id = :id "
+            "AND url IS DISTINCT FROM :url"
+        ),
+        {"url": url, "type": source_type, "id": source_id},
+    )
 
 
 def delete_product(conn: Connection, external_id: str) -> None:
@@ -151,9 +165,15 @@ def upsert_policy(
     body = html_to_text(doc.body_html)
     digest = content_hash(f"{doc.title}\n{body}")
     existing = conn.execute(
-        text("SELECT content_hash FROM policies WHERE kind = :kind"), {"kind": doc.kind}
+        text("SELECT id, content_hash, url FROM policies WHERE kind = :kind"), {"kind": doc.kind}
     ).first()
     if existing is not None and existing.content_hash == digest:
+        if existing.url != doc.url:
+            conn.execute(
+                text("UPDATE policies SET url = :url, updated_at = now() WHERE id = :id"),
+                {"url": doc.url, "id": existing.id},
+            )
+            _relink_chunks(conn, "policy", existing.id, doc.url)
         return False
     policy_id: uuid.UUID = conn.execute(
         text(
