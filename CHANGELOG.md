@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- A WooCommerce variation is no longer indexed as a product of its own. WooCommerce sends
+  product webhooks for each variation, so editing one added a duplicate like "Rain Jacket -
+  Large" to search results until the next full sync removed it. Its parent stays the catalog
+  product.
+
 - Shopify draft and archived products are no longer indexed, so the assistant cannot describe
   an unannounced product or one that is off sale. The full sync asks only for active products,
   and a product webhook for one that is no longer active removes it, as WooCommerce already did.

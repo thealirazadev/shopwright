@@ -5,7 +5,7 @@ from decimal import Decimal
 import httpx
 import pytest
 
-from app.connectors.woocommerce.client import WooCommerceClient, WooCommerceError
+from app.connectors.woocommerce.client import WooCommerceClient, WooCommerceError, listed
 
 STORE = "https://shop.example.com/store"
 Handler = Callable[[httpx.Request], httpx.Response]
@@ -85,6 +85,12 @@ def test_products_are_paged_mapped_and_hidden_ones_skipped() -> None:
     )
     assert "Stoneware." in first.description_html and "350 ml" in first.description_html
     assert (variable.price_max, variable.available) == (None, False)
+
+
+def test_a_variation_is_never_listed_on_its_own() -> None:
+    # Product webhooks also fire for variations, with the variation as the payload.
+    assert listed(product(1, type="variable"))
+    assert not listed(product(2, type="variation", parent_id=1))
 
 
 def test_unpriced_products_have_no_price() -> None:
