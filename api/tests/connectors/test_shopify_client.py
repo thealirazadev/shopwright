@@ -6,7 +6,12 @@ from email.utils import format_datetime
 import httpx
 import pytest
 
-from app.connectors.shopify.client import ShopifyError, ShopifyReadClient, product_from_webhook
+from app.connectors.shopify.client import (
+    ShopifyError,
+    ShopifyReadClient,
+    listed,
+    product_from_webhook,
+)
 
 
 def product_node(n: int) -> dict[str, object]:
@@ -67,6 +72,30 @@ def test_products_are_paginated_and_mapped() -> None:
     assert products[0].price_min == Decimal("10.0")
     assert products[0].available is True
     assert products[1].available is False  # tracked inventory at zero
+
+
+def test_only_active_products_are_synced() -> None:
+    queries: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        queries.append(body["variables"].get("query"))
+        draft = {**product_node(2), "status": "DRAFT"}
+        archived = {**product_node(3), "status": "ARCHIVED"}
+        return page([product_node(1), draft, archived], None)
+
+    products = list(client_with(httpx.MockTransport(handler)).iter_products())
+
+    # Draft and archived products are not on sale, and a draft may not be announced yet.
+    assert queries == ["status:active"]
+    assert [p.external_id for p in products] == ["gid://shopify/Product/1"]
+
+
+@pytest.mark.parametrize(
+    ("status", "expected"), [("active", True), ("draft", False), ("archived", False), (None, False)]
+)
+def test_only_active_webhook_products_are_listed(status: str | None, expected: bool) -> None:
+    assert listed({"id": 1, "status": status}) is expected
 
 
 def test_throttling_and_server_errors_are_retried() -> None:

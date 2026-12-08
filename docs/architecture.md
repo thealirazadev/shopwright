@@ -95,6 +95,9 @@ idempotency key derived from the proposal id, so a retried approval cannot refun
 
 - Chunks: products (title, description, options, price), policy pages, and FAQ pages, about 300
   to 500 tokens each, with `source_type`, `source_id`, `source_url`, and a content hash.
+- Only products shoppers can buy are indexed: active on Shopify, published and visible in the
+  catalog on WooCommerce. Drafts may be launches the merchant has not announced. A product that
+  leaves that state is removed by the next webhook or full sync.
 - Re-embed only when the content hash changes, in the same transaction as the source update
   (ADR-002).
 - Hybrid query: pgvector cosine similarity plus Postgres full-text rank, merged with reciprocal

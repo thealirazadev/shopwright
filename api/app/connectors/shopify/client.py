@@ -31,8 +31,8 @@ THROTTLED_STATUS = 429
 _NOT_SENT = (httpx.ConnectError, httpx.ConnectTimeout)
 
 PRODUCTS_QUERY = """
-query Products($cursor: String) {
-  products(first: 50, after: $cursor) {
+query Products($cursor: String, $query: String) {
+  products(first: 50, after: $cursor, query: $query) {
     pageInfo { hasNextPage endCursor }
     nodes {
       id title handle descriptionHtml status tracksInventory totalInventory
@@ -58,8 +58,18 @@ query Order($q: String!) {
 """
 
 
+# Draft and archived products are not for sale, and a draft may be a launch the merchant has
+# not announced, so only active products are indexed for shoppers.
+ACTIVE_PRODUCTS = "status:active"
+
+
 class ShopifyError(StoreError):
     pass
+
+
+def listed(payload: dict[str, Any]) -> bool:
+    """Whether a product webhook's product is on sale. Others are removed from the catalog."""
+    return payload.get("status") == "active"
 
 
 def product_from_graphql(node: dict[str, Any]) -> ProductDoc:
@@ -212,9 +222,12 @@ class ShopifyReadClient:
     def iter_products(self) -> Iterator[ProductDoc]:
         cursor: str | None = None
         while True:
-            page = self._query(PRODUCTS_QUERY, {"cursor": cursor})["products"]
+            variables = {"cursor": cursor, "query": ACTIVE_PRODUCTS}
+            page = self._query(PRODUCTS_QUERY, variables)["products"]
             for node in page["nodes"]:
-                yield product_from_graphql(node)
+                # The search filter is the first line; this one holds if it is ever ignored.
+                if node.get("status") == "ACTIVE":
+                    yield product_from_graphql(node)
             if not page["pageInfo"]["hasNextPage"]:
                 return
             cursor = page["pageInfo"]["endCursor"]

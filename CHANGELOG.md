@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Shopify draft and archived products are no longer indexed, so the assistant cannot describe
+  an unannounced product or one that is off sale. The full sync asks only for active products,
+  and a product webhook for one that is no longer active removes it, as WooCommerce already did.
+
 - A WooCommerce variable product's searchable text says "Price: from 19.00" instead of
   "Price: 19.00 to None": WooCommerce reports only the cheapest variation's price.
 

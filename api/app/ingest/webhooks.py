@@ -3,6 +3,8 @@
 Handled inline for now: one product per call is small. Move to the Redis queue
 (ADR-001) if webhook latency or volume says so.
 
+A product that is no longer active (draft or archived) is removed, the same as a deleted one.
+
 Every topic is HMAC-verified against the app secret. For the topics that remove data,
 the shop is taken from the signed body, not the unsigned X-Shopify-Shop-Domain header.
 """
@@ -21,7 +23,7 @@ from sqlalchemy import text
 
 from app.chat.privacy import customer_conversations, redact_customer
 from app.config import get_settings
-from app.connectors.shopify.client import product_from_webhook
+from app.connectors.shopify.client import listed, product_from_webhook
 from app.connectors.shopify.service import mark_uninstalled, redact_shop
 from app.db import get_engine, tenant_connection
 from app.ingest.sync import delete_product, upsert_product
@@ -57,7 +59,7 @@ def _apply(topic: str, shop: str, payload: dict[str, Any]) -> None:
         logger.info("webhook.unknown_shop", extra={"shop": shop})
         return
     with tenant_connection(get_engine(), tenant_id) as conn:
-        if topic == "products/delete":
+        if topic == "products/delete" or not listed(payload):
             delete_product(conn, f"gid://shopify/Product/{payload['id']}")
         else:
             upsert_product(conn, tenant_id, shop, product_from_webhook(payload), get_embedder())
