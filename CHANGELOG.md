@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- A WooCommerce variable product's searchable text says "Price: from 19.00" instead of
+  "Price: 19.00 to None": WooCommerce reports only the cheapest variation's price.
+
 - WooCommerce stores: a WordPress plugin connects the store through WooCommerce's key request,
   embeds the widget, serves store policies, and revokes access on disconnect. The API syncs the
   catalog, keeps it fresh from signed product webhooks, reads orders for verified shoppers, and
