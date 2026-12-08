@@ -74,6 +74,20 @@ def test_valid_webhook_updates_the_catalog(client: TestClient, admin_engine: Eng
     assert titles(admin_engine) == []
 
 
+@pytest.mark.parametrize("status", ["draft", "archived"])
+def test_a_product_taken_off_sale_is_removed(
+    client: TestClient, admin_engine: Engine, status: str
+) -> None:
+    post(client, "products/create", PAYLOAD)
+    assert post(client, "products/update", {**PAYLOAD, "status": status}) == 200
+    assert titles(admin_engine) == []
+
+
+def test_a_draft_product_is_never_indexed(client: TestClient, admin_engine: Engine) -> None:
+    assert post(client, "products/create", {**PAYLOAD, "status": "draft"}) == 200
+    assert titles(admin_engine) == []
+
+
 def test_bad_signature_is_rejected(client: TestClient, admin_engine: Engine) -> None:
     assert post(client, "products/create", PAYLOAD, secret="wrong") == 401
     assert titles(admin_engine) == []
