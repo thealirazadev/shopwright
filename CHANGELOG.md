@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Keyword search keeps accented and non-Latin words whole. The query was cut down to ASCII
+  letters and digits, so "größe" searched for "gr" and "e", "café" for "caf", and a question in
+  Thai, Arabic, or Japanese had no keyword terms at all; it only matched when the embedding
+  search happened to find the passage.
+
 - Citation links follow a product or policy to its new address. The link is not part of the
   content hash, so a renamed product handle, a new WooCommerce permalink base, or a moved policy
   page kept sending shoppers to the old address until the text itself changed. The new link is

@@ -4,7 +4,7 @@ The caller passes a tenant-scoped connection, so RLS limits every query to one s
 """
 
 import logging
-import re
+import unicodedata
 import uuid
 from dataclasses import dataclass
 
@@ -29,9 +29,30 @@ class Hit:
     score: float
 
 
+def _words(query: str) -> list[str]:
+    """Runs of letters and digits in any script, with their combining marks.
+
+    Everything else splits words, tsquery operators included, so the terms are always safe to
+    pass to to_tsquery.
+    """
+    words: list[str] = []
+    current = ""
+    for char in unicodedata.normalize("NFC", query.lower()):
+        if char.isalnum() or (current and unicodedata.category(char).startswith("M")):
+            current += char
+        elif current:
+            words.append(current)
+            current = ""
+    return [*words, current] if current else words
+
+
 def _or_query(query: str) -> str:
-    """Any-word match: a shopper's question rarely contains every word of the answer."""
-    return " | ".join(re.findall(r"[a-z0-9]+", query.lower()))
+    """Any-word match: a shopper's question rarely contains every word of the answer.
+
+    Words keep their accents and non-Latin letters, as to_tsvector does for the chunks, so
+    "größe" or "café" matches the same word in a product instead of "gr" or "caf".
+    """
+    return " | ".join(_words(query))
 
 
 def search(
