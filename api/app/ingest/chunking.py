@@ -82,7 +82,7 @@ def split_text(text: str, max_chars: int = MAX_CHARS) -> list[str]:
 
 
 def product_text(doc: ProductDoc) -> str:
-    """Searchable text for a product. Stock is left out: it changes often and is read live."""
+    """Searchable text for a product. Stock is left out: it changes often; get_product has it."""
     if doc.price_min is None:
         price = ""
     elif doc.price_max is None:

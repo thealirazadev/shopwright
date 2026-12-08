@@ -59,12 +59,12 @@ the verified widget token, never from tool input.
 
 | Tool | Reads or writes | Notes |
 |---|---|---|
-| `search_catalog(query, limit)` | read | Hybrid search over product chunks; returns product ids, titles, prices, availability, source ids |
-| `get_product(product_id)` | read | Current variants, stock, and options |
-| `search_policies(query, limit)` | read | Policy chunks with source ids, used for returns, shipping, warranty |
-| `verify_customer(order_number, email)` | read | Matches both against Shopify; on success marks the conversation verified for that order only. Rate limited per conversation and per IP. Responds the same way whether the order is missing or the email is wrong |
+| `search_catalog(query)` | read | Hybrid search over product chunks; returns excerpts with source labels, titles, links, and product ids |
+| `get_product(product_id)` | read | Price range and in-stock flag from the products table, kept current by product webhooks and the full sync (not a live store call) |
+| `search_policies(query)` | read | Policy chunks with source labels, used for returns, shipping, warranty |
+| `verify_customer(order_number, email)` | read | Matches both against the store's order; on success marks the conversation verified for that order only. Rate limited per conversation and per IP. Responds the same way whether the order is missing or the email is wrong |
 | `get_order(order_number)` | read | Allowed only for an order verified in this conversation; otherwise returns an error result |
-| `propose_action(kind, order_number, line_items, reason, policy_source_ids)` | writes a proposal only | `kind` is refund, return, or cancel. Requires a verified order. Creates a pending proposal; tells the shopper a person will review it |
+| `propose_action(kind, order_number, reason, policy_sources)` | writes a proposal only | `kind` is refund, return, or cancel. Requires a verified order. Creates a pending proposal; tells the shopper a person will review it |
 | `handoff(reason)` | writes conversation status | Ends agent handling; the merchant sees it in the queue |
 
 ## Guardrails
@@ -101,8 +101,8 @@ idempotency key derived from the proposal id, so a retried approval cannot refun
 - Re-embed only when the content hash changes, in the same transaction as the source update
   (ADR-002).
 - Hybrid query: pgvector cosine similarity plus Postgres full-text rank, merged with reciprocal
-  rank fusion. Product availability comes from `get_product` at answer time, never from stale
-  chunks.
+  rank fusion. Chunks carry no stock, since it changes often: stock comes from `get_product`,
+  which reads the product row that product webhooks and the full sync keep up to date.
 - Embeddings go through an `Embedder` interface. Production uses Voyage AI over httpx (see
   [decisions](decisions.md#6-voyage-ai-embeddings-over-plain-http)); tests use a deterministic fake.
 
