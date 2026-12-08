@@ -85,6 +85,9 @@ def product_text(doc: ProductDoc) -> str:
     """Searchable text for a product. Stock is left out: it changes often and is read live."""
     if doc.price_min is None:
         price = ""
+    elif doc.price_max is None:
+        # Only the cheapest option is known, as for a WooCommerce variable product.
+        price = f"Price: from {doc.price_min}"
     elif doc.price_min == doc.price_max:
         price = f"Price: {doc.price_min}"
     else:
