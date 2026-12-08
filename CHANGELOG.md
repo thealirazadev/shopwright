@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Migration 0009 indexes conversations by store and last activity. The dashboard's conversation
+  list and handoff queue read and sorted every store's conversations on each load: about 470 ms
+  at 500,000 conversations, under a millisecond with the index. It is built concurrently.
+
 - The dashboard shows why a store refused an approved cancellation. The approve endpoint now
   returns the store's reason as `error` with a `failed` status; the screen pointed to an error
   "below" that never appeared, because a failed proposal leaves the pending list.

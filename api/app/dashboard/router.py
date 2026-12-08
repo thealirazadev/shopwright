@@ -17,6 +17,17 @@ router = APIRouter(prefix="/v1/admin", tags=["dashboard"])
 MTOK = Decimal(1_000_000)
 
 
+# The store's most recently active conversations. Index conversations_tenant_updated
+# (migration 0009) serves it without reading other stores' rows or sorting them all.
+CONVERSATIONS_SQL = text(
+    "SELECT c.id, c.status, c.handoff_reason, c.created_at, c.updated_at, "
+    "(SELECT count(*) FROM messages m WHERE m.conversation_id = c.id) AS messages "
+    "FROM conversations c WHERE c.tenant_id = :t "
+    "AND (CAST(:status AS text) IS NULL OR c.status = :status) "
+    "ORDER BY c.updated_at DESC LIMIT :limit"
+)
+
+
 @router.get("/conversations")
 def conversations(
     tenant_id: Annotated[uuid.UUID, Depends(merchant_tenant)],
@@ -26,14 +37,7 @@ def conversations(
     """Most recently active first; `status=handoff` is the handoff queue."""
     with tenant_connection(get_engine(), tenant_id) as conn:
         rows = conn.execute(
-            text(
-                "SELECT c.id, c.status, c.handoff_reason, c.created_at, c.updated_at, "
-                "(SELECT count(*) FROM messages m WHERE m.conversation_id = c.id) AS messages "
-                "FROM conversations c WHERE c.tenant_id = :t "
-                "AND (CAST(:status AS text) IS NULL OR c.status = :status) "
-                "ORDER BY c.updated_at DESC LIMIT :limit"
-            ),
-            {"t": tenant_id, "status": status, "limit": limit},
+            CONVERSATIONS_SQL, {"t": tenant_id, "status": status, "limit": limit}
         ).mappings()
         return [dict(row) for row in rows]
 
