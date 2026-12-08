@@ -75,14 +75,15 @@ def approve(
     writer = make_writer(tenant_id)
     try:
         with tenant_connection(get_engine(), tenant_id) as conn:
-            status = service.approve(conn, proposal_id, "merchant", writer)
+            status, error = service.approve(conn, proposal_id, "merchant", writer)
     except service.ProposalNotPending as exc:
         raise HTTPException(status_code=409, detail="proposal is not pending") from exc
     finally:
         close = getattr(writer, "close", None)
         if callable(close):
             close()
-    return {"status": status}
+    # A failed proposal leaves the pending queue, so the reply is where the merchant sees why.
+    return {"status": status, "error": error} if error else {"status": status}
 
 
 @router.post("/proposals/{proposal_id}/reject")
