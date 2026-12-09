@@ -39,6 +39,10 @@ const STYLE = `
   form button:disabled { opacity: 0.5; }
 `;
 
+// The API answers 409 when this conversation is still busy with an earlier message (for
+// example one sent from another tab). Nothing was stored, so the shopper can send it again.
+class BusyError extends Error {}
+
 class ShopwrightWidget {
   private token = "";
   private tokenExpiresAt = 0;
@@ -83,7 +87,7 @@ class ShopwrightWidget {
   private async ask(message: string): Promise<void> {
     if (!message) return;
     this.input.value = "";
-    this.append("user", message);
+    const sent = this.append("user", message);
     this.send.disabled = true;
     try {
       const reply = await this.post<ChatReply>("/v1/chat", {
@@ -93,8 +97,15 @@ class ShopwrightWidget {
       this.conversationId = reply.conversation_id;
       this.append("bot", reply.reply, reply.citations);
       if (reply.handoff) this.append("note", "A person from the store will follow up.");
-    } catch {
-      this.append("note", "Sorry, something went wrong. Please try again.");
+    } catch (error) {
+      if (error instanceof BusyError) {
+        // Give the message back to the shopper to send once the earlier answer arrives.
+        sent.remove();
+        if (!this.input.value) this.input.value = message;
+        this.append("note", "Still answering your earlier message. Send this one again in a moment.");
+      } else {
+        this.append("note", "Sorry, something went wrong. Please try again.");
+      }
     } finally {
       this.send.disabled = false;
       this.input.focus();
@@ -107,6 +118,7 @@ class ShopwrightWidget {
       this.tokenExpiresAt = 0; // token expired early or the secret rotated; retry once
       response = await this.request(path, body);
     }
+    if (response.status === 409) throw new BusyError(`${path} is busy`);
     if (!response.ok) throw new Error(`${path} returned ${response.status}`);
     return (await response.json()) as T;
   }
@@ -135,7 +147,7 @@ class ShopwrightWidget {
     return this.token;
   }
 
-  private append(kind: "user" | "bot" | "note", text: string, citations: Citation[] = []): void {
+  private append(kind: "user" | "bot" | "note", text: string, citations: Citation[] = []): HTMLElement {
     // textContent only: replies can quote store content, which is untrusted.
     const bubble = el("div", `msg ${kind}`, text);
     const links = citations.filter((c) => c.url && /^https?:\/\//.test(c.url));
@@ -152,6 +164,7 @@ class ShopwrightWidget {
     }
     this.log.append(bubble);
     this.log.scrollTop = this.log.scrollHeight;
+    return bubble;
   }
 }
 

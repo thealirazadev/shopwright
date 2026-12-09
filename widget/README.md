@@ -31,5 +31,14 @@ itself.
    never from the request body, so a shopper cannot point the widget at another store's data.
 3. The widget refreshes the token a minute before it expires and retries once on a 401.
 
+## One message at a time
+
+The API answers one message per conversation at a time. A message sent while the previous one is
+still being answered (from a second tab, say) gets `409` with `detail.code` set to
+`conversation_busy` and a `Retry-After` header; nothing is stored. The widget then gives the
+message back to the shopper with a note that it is still answering, instead of an error. A `409`
+with `turn_superseded` means a message ran so long that a newer one replaced it; it is handled the
+same way.
+
 Replies are rendered with `textContent` only, because they can quote store content, which is
 untrusted. Citation links are shown only for `http` and `https` URLs.
