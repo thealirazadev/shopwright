@@ -46,6 +46,10 @@ class Settings(BaseSettings):
     # trusts only from FORWARDED_ALLOW_IPS. Set that to your load balancer's address.
     verify_attempts_per_ip: int = 20
     verify_ip_window_seconds: int = 3600
+    # How long a chat turn holds its conversation (seconds). A second message meanwhile gets 409
+    # conversation_busy. A turn that crashed blocks its conversation at most this long; a turn
+    # that runs longer still saves unless a newer message took the conversation over.
+    chat_turn_lease_seconds: int = 180
 
 
 @lru_cache

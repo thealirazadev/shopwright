@@ -49,6 +49,11 @@ One request = one shopper message. The loop runs until the model ends its turn, 
 - Streaming: text deltas stream to the widget; tool calls appear as short status lines ("Checking
   your order").
 
+- No transaction or lock is held while the model runs. A turn leases its conversation in a short
+  transaction, runs the loop, and saves in another short transaction if the lease is still its
+  own; a second message meanwhile gets `409 conversation_busy` (see
+  [decisions](decisions.md#16-a-chat-turn-leases-its-conversation-instead-of-locking-it)).
+
 Model access goes through one client module with the model id in config, so the model can change
 without touching the loop.
 

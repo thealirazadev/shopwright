@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- A chat turn no longer holds a database transaction, or a lock on its conversation, while the
+  model runs. Each waiting shopper kept a pooled connection busy for the whole turn, so a few
+  slow model replies exhausted the pool for every store. Migration 0010 adds a per-conversation
+  turn lease taken in a short transaction; a second message to the same conversation meanwhile
+  gets `409` with `detail.code` `conversation_busy` and a `Retry-After` header, and is not stored.
+  The lease expires after `CHAT_TURN_LEASE_SECONDS` (180), so a crashed turn does not block its
+  conversation for good.
+
 - Migration 0009 indexes conversations by store and last activity. The dashboard's conversation
   list and handoff queue read and sorted every store's conversations on each load: about 470 ms
   at 500,000 conversations, under a millisecond with the index. It is built concurrently.

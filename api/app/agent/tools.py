@@ -9,7 +9,8 @@ is checked in code against the orders verified in this conversation.
 import json
 import re
 import uuid
-from collections.abc import Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -150,7 +151,16 @@ class VerifyLimiter(Protocol):
 
 @dataclass
 class ToolContext:
-    conn: Connection
+    """What the tools of one turn can reach.
+
+    Give either ``conn``, a connection already in a transaction that every tool call shares
+    (each call then runs in a savepoint), or ``connect``, which opens a short tenant-scoped
+    transaction. With ``connect`` nothing is held between or during model calls: each database
+    read or write in a tool opens its own transaction and closes it straight away. The chat
+    endpoint uses ``connect``, so a slow model reply never keeps a pooled connection busy.
+    """
+
+    conn: Connection | None
     embedder: Embedder
     orders: OrderSource | None = None
     verify_limiter: VerifyLimiter | None = None
@@ -161,6 +171,27 @@ class ToolContext:
     sources: dict[str, Source] = field(default_factory=dict)
     handoff_reason: str | None = None
     proposals: list[uuid.UUID] = field(default_factory=list)
+    connect: Callable[[], AbstractContextManager[Connection]] | None = None
+
+    @contextmanager
+    def tool_call(self) -> Iterator[None]:
+        """The scope of one tool call: a savepoint on a shared connection, else nothing held."""
+        if self.connect is None and self.conn is not None:
+            with self.conn.begin_nested():
+                yield
+        else:
+            yield
+
+    @contextmanager
+    def db(self) -> Iterator[Connection]:
+        """A connection for one database read or write inside a tool."""
+        if self.connect is not None:
+            with self.connect() as conn:
+                yield conn
+        elif self.conn is not None:
+            yield self.conn
+        else:
+            raise ToolInputError("the store's data is not available here; offer a handoff")
 
     def _verified(self, order_number: str) -> str:
         number = normalize_order_number(order_number)
@@ -199,20 +230,23 @@ class ToolInputError(Exception):
 def run_tool(ctx: ToolContext, name: str, args: dict[str, Any]) -> str:
     """Execute one tool call and return its result as JSON text for the model."""
     if name == "search_catalog":
-        hits = search(ctx.conn, str(args["query"]), ctx.embedder, source_type="product")
+        with ctx.db() as conn:
+            hits = search(conn, str(args["query"]), ctx.embedder, source_type="product")
         return json.dumps({"results": ctx._cite(hits)})
     if name == "search_policies":
-        hits = search(ctx.conn, str(args["query"]), ctx.embedder, source_type="policy")
+        with ctx.db() as conn:
+            hits = search(conn, str(args["query"]), ctx.embedder, source_type="policy")
         return json.dumps({"results": ctx._cite(hits)})
     if name == "get_product":
         try:
             product_id = uuid.UUID(str(args["product_id"]))
         except ValueError as exc:
             raise ToolInputError("product_id must be an id returned by search_catalog") from exc
-        row = ctx.conn.execute(
-            text("SELECT title, price_min, price_max, available FROM products WHERE id = :id"),
-            {"id": product_id},
-        ).first()
+        with ctx.db() as conn:
+            row = conn.execute(
+                text("SELECT title, price_min, price_max, available FROM products WHERE id = :id"),
+                {"id": product_id},
+            ).first()
         if row is None:
             raise ToolInputError("no such product")
         return json.dumps(
@@ -285,24 +319,25 @@ def _propose(ctx: ToolContext, args: dict[str, Any]) -> str:
         raise ToolInputError("kind must be refund, return, or cancel")
     if ctx.conversation_id is None or ctx.tenant_id is None:
         raise ToolInputError("requests cannot be recorded here; offer a handoff")
-    proposal_id: uuid.UUID = ctx.conn.execute(
-        text(
-            """
-            INSERT INTO action_proposals
-                (tenant_id, conversation_id, kind, order_ref, reason, policy_sources)
-            VALUES (:t, :c, :kind, :order, :reason, CAST(:sources AS jsonb))
-            RETURNING id
-            """
-        ),
-        {
-            "t": ctx.tenant_id,
-            "c": ctx.conversation_id,
-            "kind": kind,
-            "order": number,
-            "reason": str(args["reason"])[:1000],
-            "sources": json.dumps([str(s) for s in args.get("policy_sources") or []]),
-        },
-    ).scalar_one()
+    with ctx.db() as conn:
+        proposal_id: uuid.UUID = conn.execute(
+            text(
+                """
+                INSERT INTO action_proposals
+                    (tenant_id, conversation_id, kind, order_ref, reason, policy_sources)
+                VALUES (:t, :c, :kind, :order, :reason, CAST(:sources AS jsonb))
+                RETURNING id
+                """
+            ),
+            {
+                "t": ctx.tenant_id,
+                "c": ctx.conversation_id,
+                "kind": kind,
+                "order": number,
+                "reason": str(args["reason"])[:1000],
+                "sources": json.dumps([str(s) for s in args.get("policy_sources") or []]),
+            },
+        ).scalar_one()
     ctx.proposals.append(proposal_id)
     return json.dumps(
         {

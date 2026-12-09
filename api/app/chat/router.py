@@ -8,7 +8,7 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import Connection, text
+from sqlalchemy import Connection, Engine, text
 
 from app.agent.loop import HANDOFF_MESSAGE, TurnResult, run_turn
 from app.agent.model import Model, ModelError, get_model
@@ -27,6 +27,10 @@ from app.rag.embedder import Embedder, get_embedder
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/v1", tags=["chat"])
+
+# A busy conversation's 409 asks the client to wait at most this long: most turns end within
+# seconds, well before their lease would expire.
+BUSY_RETRY_AFTER_SECONDS = 5
 
 
 class ChatRequest(BaseModel):
@@ -93,25 +97,63 @@ def order_source_factory() -> Any:
     return StoreOrders
 
 
-def _load_conversation(
-    conn: Connection, tenant_id: uuid.UUID, conversation_id: uuid.UUID | None
+def busy_error(retry_after: int) -> HTTPException:
+    """409 for a message sent while the conversation's previous turn is still running."""
+    return HTTPException(
+        status_code=409,
+        detail={
+            "code": "conversation_busy",
+            "message": "The assistant is still answering the previous message in this "
+            "conversation. Send this message again once that reply arrives.",
+        },
+        headers={"Retry-After": str(retry_after)},
+    )
+
+
+def _start_turn(
+    conn: Connection,
+    tenant_id: uuid.UUID,
+    conversation_id: uuid.UUID | None,
+    lease: uuid.UUID,
+    lease_seconds: int,
 ) -> tuple[uuid.UUID, str, list[dict[str, Any]], set[str], int]:
+    """Take the conversation's turn lease and load what the turn needs.
+
+    Runs in a short transaction of its own; the row lock it takes ends with it. A conversation
+    handed to a person takes no lease, because the model will not run.
+    """
+    lease_params = {"lease": lease, "secs": lease_seconds}
     if conversation_id is None:
         new_id: uuid.UUID = conn.execute(
-            text("INSERT INTO conversations (tenant_id) VALUES (:t) RETURNING id"),
-            {"t": tenant_id},
+            text(
+                "INSERT INTO conversations (tenant_id, turn_lease_id, turn_lease_until) "
+                "VALUES (:t, :lease, now() + make_interval(secs => :secs)) RETURNING id"
+            ),
+            {"t": tenant_id, **lease_params},
         ).scalar_one()
         return new_id, "open", [], set(), 0
     row = conn.execute(
         # RLS already scopes this to the token's store; the explicit filter is defense in depth.
         text(
-            "SELECT status, verified_orders, verify_attempts FROM conversations "
-            "WHERE id = :id AND tenant_id = :t FOR UPDATE"
+            "SELECT status, verified_orders, verify_attempts, "
+            "turn_lease_id IS NOT NULL AND turn_lease_until > now() AS busy, "
+            "ceil(extract(epoch FROM turn_lease_until - now()))::int AS remaining "
+            "FROM conversations WHERE id = :id AND tenant_id = :t FOR UPDATE"
         ),
         {"id": conversation_id, "t": tenant_id},
     ).first()
     if row is None:  # unknown, or another store's conversation (RLS hides it)
         raise HTTPException(status_code=404, detail="conversation not found")
+    if row.status == "open":
+        if row.busy:
+            raise busy_error(max(1, min(row.remaining, BUSY_RETRY_AFTER_SECONDS)))
+        conn.execute(
+            text(
+                "UPDATE conversations SET turn_lease_id = :lease, "
+                "turn_lease_until = now() + make_interval(secs => :secs) WHERE id = :id"
+            ),
+            {"id": conversation_id, **lease_params},
+        )
     history = [
         {"role": row.role, "content": row.content}
         for row in conn.execute(
@@ -120,6 +162,26 @@ def _load_conversation(
         )
     ]
     return conversation_id, str(row.status), history, set(row.verified_orders), row.verify_attempts
+
+
+def _release_lease(
+    engine: Engine, tenant_id: uuid.UUID, conversation_id: uuid.UUID, lease: uuid.UUID
+) -> None:
+    """Give the lease back after a turn failed, so the next message need not wait for expiry."""
+    try:
+        with tenant_connection(engine, tenant_id) as conn:
+            conn.execute(
+                text(
+                    "UPDATE conversations SET turn_lease_id = NULL, turn_lease_until = NULL "
+                    "WHERE id = :id AND turn_lease_id = :lease"
+                ),
+                {"id": conversation_id, "lease": lease},
+            )
+    except Exception:
+        # The lease still expires on its own; the turn's own error is the one to report.
+        logger.exception(
+            "chat.lease_release_failed", extra={"conversation_id": str(conversation_id)}
+        )
 
 
 def _save_turn(
@@ -170,8 +232,8 @@ def _save_turn(
     conn.execute(
         text(
             "UPDATE conversations SET status = :status, handoff_reason = :reason, "
-            "verified_orders = :verified, verify_attempts = :attempts, updated_at = now() "
-            "WHERE id = :id"
+            "verified_orders = :verified, verify_attempts = :attempts, updated_at = now(), "
+            "turn_lease_id = NULL, turn_lease_until = NULL WHERE id = :id"
         ),
         {
             "verified": sorted(ctx.verified_orders),
@@ -271,7 +333,18 @@ def widget_session(body: SessionRequest) -> SessionResponse:
     return SessionResponse(token=token, expires_in=tokens.DEFAULT_TTL_SECONDS)
 
 
-@router.post("/chat", response_model=ChatResponse)
+@router.post(
+    "/chat",
+    response_model=ChatResponse,
+    responses={
+        409: {
+            "description": "`detail.code` is `conversation_busy` when another message in this "
+            "conversation is still being answered (retry after `Retry-After` seconds), or "
+            "`turn_superseded` when this message ran past its lease and a newer message "
+            "replaced it. Neither message is stored."
+        }
+    },
+)
 def chat(
     body: ChatRequest,
     request: Request,
@@ -280,9 +353,18 @@ def chat(
     embedder: Annotated[Embedder, Depends(get_embedder)],
     make_orders: Annotated[Any, Depends(order_source_factory)],
 ) -> ChatResponse:
-    with tenant_connection(get_engine(), tenant_id) as conn:
-        conversation_id, status, history, verified, attempts = _load_conversation(
-            conn, tenant_id, body.conversation_id
+    """One shopper message. No transaction or lock is held while the model runs.
+
+    The turn takes the conversation's lease in a short transaction, runs the agent loop with no
+    connection held (each tool opens its own short transaction), and saves in a second short
+    transaction only if the lease is still its own. Another message to the same conversation
+    while the lease is live gets 409 ``conversation_busy``.
+    """
+    engine = get_engine()
+    lease = uuid.uuid4()
+    with tenant_connection(engine, tenant_id) as conn:
+        conversation_id, status, history, verified, attempts = _start_turn(
+            conn, tenant_id, body.conversation_id, lease, get_settings().chat_turn_lease_seconds
         )
         if status == "handoff":
             return ChatResponse(
@@ -303,25 +385,51 @@ def chat(
             return ChatResponse(
                 conversation_id=conversation_id, reply=HANDOFF_MESSAGE, citations=[], handoff=True
             )
-        orders: OrderSource = make_orders(tenant_id)
-        ctx = ToolContext(
-            conn,
-            embedder,
-            orders=orders,
-            verify_limiter=_verify_limiter(request, tenant_id),
-            conversation_id=conversation_id,
-            tenant_id=tenant_id,
-            verified_orders=verified,
-            verify_attempts=attempts,
-            sources=restore_sources(history),
-        )
+
+    orders: OrderSource = make_orders(tenant_id)
+    ctx = ToolContext(
+        None,
+        embedder,
+        connect=lambda: tenant_connection(engine, tenant_id),
+        orders=orders,
+        verify_limiter=_verify_limiter(request, tenant_id),
+        conversation_id=conversation_id,
+        tenant_id=tenant_id,
+        verified_orders=verified,
+        verify_attempts=attempts,
+        sources=restore_sources(history),
+    )
+    try:
         try:
             result = run_turn(model, ctx, history, body.message)
         finally:
             close = getattr(orders, "close", None)
             if callable(close):
                 close()
-        turn = sum(1 for m in history if m["role"] == "user" and isinstance(m["content"], str))
+    except BaseException:
+        _release_lease(engine, tenant_id, conversation_id, lease)
+        raise
+
+    turn = sum(1 for m in history if m["role"] == "user" and isinstance(m["content"], str))
+    with tenant_connection(engine, tenant_id) as conn:
+        ours = conn.execute(
+            text(
+                "SELECT 1 FROM conversations WHERE id = :id AND turn_lease_id = :lease FOR UPDATE"
+            ),
+            {"id": conversation_id, "lease": lease},
+        ).first()
+        if ours is None:
+            # The turn outlived its lease and a newer message took the conversation over.
+            # Saving now would interleave two turns in one transcript, so this one is dropped.
+            logger.warning("chat.turn_superseded", extra={"conversation_id": str(conversation_id)})
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "turn_superseded",
+                    "message": "This message took too long and a newer one replaced it. "
+                    "Send it again if it still needs an answer.",
+                },
+            )
         _save_turn(
             conn, tenant_id, conversation_id, turn, result.messages[len(history) :], result, ctx
         )
