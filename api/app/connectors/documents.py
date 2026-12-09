@@ -5,6 +5,7 @@ means writing a client that returns them, not touching the code that uses them.
 """
 
 from dataclasses import dataclass
+from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
@@ -24,6 +25,9 @@ class ProductDoc:
     available: bool
     # Storefront link. When missing, Shopify's /products/<handle> is built from the shop.
     url: str | None = None
+    # When the store last changed the product. A change older than the stored one is skipped,
+    # because webhooks can arrive out of order. None when the store does not say.
+    updated_at: datetime | None = None
 
 
 @dataclass(frozen=True)

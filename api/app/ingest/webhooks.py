@@ -4,6 +4,8 @@ Handled inline for now: one product per call is small. Move to the Redis queue
 (ADR-001) if webhook latency or volume says so.
 
 A product that is no longer active (draft or archived) is removed, the same as a deleted one.
+Shopify does not deliver webhooks in order, so a create or update older than the stored
+product (by the product's updated_at) is skipped instead of overwriting a newer change.
 
 Every topic is HMAC-verified against the app secret. For the topics that remove data,
 the shop is taken from the signed body, not the unsigned X-Shopify-Shop-Domain header.
@@ -23,7 +25,7 @@ from sqlalchemy import text
 
 from app.chat.privacy import customer_conversations, redact_customer
 from app.config import get_settings
-from app.connectors.shopify.client import listed, product_from_webhook
+from app.connectors.shopify.client import listed, product_from_webhook, webhook_updated_at
 from app.connectors.shopify.service import mark_uninstalled, redact_shop
 from app.db import get_engine, tenant_connection
 from app.ingest.sync import delete_product, upsert_product
@@ -59,10 +61,14 @@ def _apply(topic: str, shop: str, payload: dict[str, Any]) -> None:
         logger.info("webhook.unknown_shop", extra={"shop": shop})
         return
     with tenant_connection(get_engine(), tenant_id) as conn:
-        if topic == "products/delete" or not listed(payload):
-            delete_product(conn, f"gid://shopify/Product/{payload['id']}")
-        else:
+        external_id = f"gid://shopify/Product/{payload['id']}"
+        if topic == "products/delete":
+            delete_product(conn, external_id)
+        elif listed(payload):
             upsert_product(conn, tenant_id, shop, product_from_webhook(payload), get_embedder())
+        else:
+            # Off sale: removed, unless the stored product is a newer change than this one.
+            delete_product(conn, external_id, webhook_updated_at(payload))
 
 
 def _signed_shop(topic: str, payload: dict[str, Any]) -> str:

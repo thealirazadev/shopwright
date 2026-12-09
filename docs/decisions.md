@@ -89,6 +89,15 @@ Product webhooks are HMAC-verified and applied inline instead of through the Red
 one product per call is small. Moving them to the queue is the fix if webhook latency or volume
 requires it.
 
+Shopify does not promise webhook order, and retries a failed delivery later, so an older edit
+can arrive after a newer one. Each product keeps the store's own `updated_at`
+(`store_updated_at`, migration 0011), and a create, update, or off-sale webhook older than it is
+skipped; the check is part of the upsert, so two deliveries racing for one product cannot both
+win. The full sync stores the same time from `updatedAt` and is skipped the same way, so a sync
+that read a product before a webhook changed it does not put the old version back. A delete
+carries no time and always applies. Two edits within the same second are applied in arrival
+order.
+
 An install starts one full sync in the background, so a new store's catalog and policies are
 searchable at once instead of filling in one product webhook at a time. Shopify sends no webhook
 when a policy changes, so `python -m app.ingest.run <shop>` is also meant for cron: it repairs

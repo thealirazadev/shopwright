@@ -9,6 +9,7 @@ import logging
 import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Protocol
 
 from sqlalchemy import Connection, Engine, text
@@ -82,25 +83,33 @@ def _replace_chunks(
 def upsert_product(
     conn: Connection, tenant_id: uuid.UUID, shop: str, doc: ProductDoc, embedder: Embedder
 ) -> bool:
-    """Store one product; return True when its searchable content changed."""
+    """Store one product; return True when its searchable content changed.
+
+    A product the store changed before the stored version (``doc.updated_at`` older than the
+    stored ``store_updated_at``) is skipped. The check is part of the upsert, so two webhooks
+    for one product racing each other cannot both win.
+    """
     body = product_text(doc)
     digest = content_hash(body)
     existing = conn.execute(
         text("SELECT id, content_hash FROM products WHERE external_id = :ext"),
         {"ext": doc.external_id},
     ).first()
-    product_id: uuid.UUID = conn.execute(
+    product_id: uuid.UUID | None = conn.execute(
         text(
             """
             INSERT INTO products (tenant_id, external_id, title, description, handle,
-                                  price_min, price_max, available, content_hash)
+                                  price_min, price_max, available, content_hash,
+                                  store_updated_at)
             VALUES (:tenant, :ext, :title, :description, :handle,
-                    :price_min, :price_max, :available, :hash)
+                    :price_min, :price_max, :available, :hash, :store_updated_at)
             ON CONFLICT (tenant_id, external_id) DO UPDATE SET
                 title = EXCLUDED.title, description = EXCLUDED.description,
                 handle = EXCLUDED.handle, price_min = EXCLUDED.price_min,
                 price_max = EXCLUDED.price_max, available = EXCLUDED.available,
-                content_hash = EXCLUDED.content_hash, updated_at = now()
+                content_hash = EXCLUDED.content_hash,
+                store_updated_at = EXCLUDED.store_updated_at, updated_at = now()
+            WHERE NOT coalesce(products.store_updated_at > EXCLUDED.store_updated_at, false)
             RETURNING id
             """
         ),
@@ -114,8 +123,13 @@ def upsert_product(
             "price_max": doc.price_max,
             "available": doc.available,
             "hash": digest,
+            "store_updated_at": doc.updated_at,
         },
-    ).scalar_one()
+    ).scalar()
+    if product_id is None:
+        # The stored product is newer: an older change arrived late (webhooks are unordered).
+        logger.info("ingest.stale_product_skipped", extra={"external_id": doc.external_id})
+        return False
     url = doc.url or (f"https://{shop}/products/{doc.handle}" if doc.handle else None)
     if existing is not None and existing.content_hash == digest:
         _relink_chunks(conn, "product", product_id, url)
@@ -137,9 +151,19 @@ def _relink_chunks(
     )
 
 
-def delete_product(conn: Connection, external_id: str) -> None:
+def delete_product(conn: Connection, external_id: str, updated_at: datetime | None = None) -> None:
+    """Remove a product and its chunks.
+
+    With ``updated_at`` (a product taken off sale, not deleted), a stored product the store
+    changed after that time is kept: the removal is an older change that arrived late.
+    """
     product_id = conn.execute(
-        text("DELETE FROM products WHERE external_id = :ext RETURNING id"), {"ext": external_id}
+        text(
+            "DELETE FROM products WHERE external_id = :ext "
+            "AND (CAST(:updated_at AS timestamptz) IS NULL OR store_updated_at IS NULL "
+            "OR store_updated_at <= :updated_at) RETURNING id"
+        ),
+        {"ext": external_id, "updated_at": updated_at},
     ).scalar()
     if product_id is not None:
         conn.execute(

@@ -1,6 +1,7 @@
 import uuid
 from collections.abc import Iterator, Sequence
 from dataclasses import replace
+from datetime import UTC, datetime
 from decimal import Decimal
 
 import pytest
@@ -211,3 +212,23 @@ def test_full_sync_removes_policies_gone_from_the_store(
     # Another store's copy of the same policy kind is untouched.
     with tenant_connection(app_engine, other) as conn:
         assert conn.execute(text("SELECT kind FROM policies")).scalars().all() == ["REFUND_POLICY"]
+
+
+def test_a_full_sync_snapshot_older_than_a_webhook_keeps_the_newer_product(
+    app_engine: Engine, tenants: tuple[uuid.UUID, uuid.UUID]
+) -> None:
+    tenant = tenants[0]
+    embedder = CountingEmbedder()
+    newer = replace(product(1, "Edited after the sync read it."), updated_at=at(10, 5))
+    snapshot = replace(product(1), updated_at=at(10, 0))
+    with tenant_connection(app_engine, tenant) as conn:
+        assert upsert_product(conn, tenant, SHOP, newer, embedder) is True
+        assert upsert_product(conn, tenant, SHOP, snapshot, embedder) is False
+
+    contents = [content for content, _ in chunk_rows(app_engine, tenant)]
+    assert "Edited after the sync read it." in contents[0]
+    assert embedder.calls == 1
+
+
+def at(hour: int, minute: int) -> datetime:
+    return datetime(2026, 12, 1, hour, minute, tzinfo=UTC)
