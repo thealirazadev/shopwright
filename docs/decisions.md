@@ -38,7 +38,8 @@ The agent is a single tool-use loop capped at 6 model calls and 12 tool calls pe
 multi-agent design or agent framework would add failure modes this product does not need, and
 is only worth revisiting if evals show a measurable gain. Reaching a limit produces a handoff,
 not an error, and citation labels the tools did not return are removed before the answer reaches
-the shopper. A conversation that has been handed off never calls the model again. The model id
+the shopper. A conversation that has been handed off never calls the model again; what the
+shopper sends after that is stored for the merchant, who sees it in the conversation's timeline. The model id
 and limits live in config.
 
 The stored transcript is replayed to the model on the next turn, and the API rejects one where a

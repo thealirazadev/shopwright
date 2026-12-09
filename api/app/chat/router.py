@@ -164,6 +164,23 @@ def _start_turn(
     return conversation_id, str(row.status), history, set(row.verified_orders), row.verify_attempts
 
 
+def _store_for_person(
+    conn: Connection, tenant_id: uuid.UUID, conversation_id: uuid.UUID, message: str
+) -> None:
+    """Keep a message sent after the handoff, and move the conversation up the merchant's queue."""
+    conn.execute(
+        text(
+            "INSERT INTO messages (tenant_id, conversation_id, role, content) "
+            "VALUES (:t, :c, 'user', CAST(:content AS jsonb))"
+        ),
+        {"t": tenant_id, "c": conversation_id, "content": json.dumps(message)},
+    )
+    conn.execute(
+        text("UPDATE conversations SET updated_at = now() WHERE id = :id"),
+        {"id": conversation_id},
+    )
+
+
 def _release_lease(
     engine: Engine, tenant_id: uuid.UUID, conversation_id: uuid.UUID, lease: uuid.UUID
 ) -> None:
@@ -367,6 +384,9 @@ def chat(
             conn, tenant_id, body.conversation_id, lease, get_settings().chat_turn_lease_seconds
         )
         if status == "handoff":
+            # A person has the conversation now: keep what the shopper says for them to read
+            # in the dashboard, and leave the model out of it.
+            _store_for_person(conn, tenant_id, conversation_id, body.message)
             return ChatResponse(
                 conversation_id=conversation_id, reply=HANDOFF_MESSAGE, citations=[], handoff=True
             )

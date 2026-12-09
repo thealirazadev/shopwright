@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Messages a shopper sends after a handoff are stored, and the merchant sees them in the
+  conversation's timeline; the conversation also moves up the handoff queue. They were answered
+  with the handoff message and dropped, so a shopper who added an order number or a detail for
+  the person taking over was never heard. The model is still not called.
+
 - A chat turn no longer holds a database transaction, or a lock on its conversation, while the
   model runs. Each waiting shopper kept a pooled connection busy for the whole turn, so a few
   slow model replies exhausted the pool for every store. Migration 0010 adds a per-conversation
