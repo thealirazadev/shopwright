@@ -70,7 +70,7 @@ the verified widget token, never from tool input.
 | `verify_customer(order_number, email)` | read | Matches both against the store's order; on success marks the conversation verified for that order only. Rate limited per conversation and per IP. Responds the same way whether the order is missing or the email is wrong |
 | `get_order(order_number)` | read | Allowed only for an order verified in this conversation; otherwise returns an error result |
 | `propose_action(kind, order_number, reason, policy_sources)` | writes a proposal only | `kind` is refund, return, or cancel. Requires a verified order. Creates a pending proposal; tells the shopper a person will review it |
-| `handoff(reason)` | writes conversation status | Ends agent handling; the merchant sees it in the queue |
+| `handoff(reason)` | writes conversation status | Ends agent handling; the merchant sees it in the queue. Later shopper messages are stored for the merchant without a model call |
 
 ## Guardrails
 

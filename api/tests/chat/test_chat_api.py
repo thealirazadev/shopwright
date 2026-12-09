@@ -100,6 +100,47 @@ def test_handoff_stops_the_agent_for_the_rest_of_the_conversation(
     assert len(model.history_sizes) == 1
 
 
+def test_messages_after_a_handoff_are_stored_for_the_merchant_without_a_model_call(
+    client: TestClient,
+    model: EchoModel,
+    monkeypatch: pytest.MonkeyPatch,
+    app_engine: Engine,
+    admin_engine: Engine,
+    tenants: tuple[uuid.UUID, uuid.UUID],
+) -> None:
+    first = client.post("/v1/chat", headers=auth(tenants[0]), json={"message": "a human please"})
+    conversation_id = first.json()["conversation_id"]
+    with admin_engine.connect() as conn:
+        handed_off_at = conn.execute(
+            text("SELECT updated_at FROM conversations WHERE id = :id"), {"id": conversation_id}
+        ).scalar_one()
+    for message in ("hello?", "my order is 1042"):
+        later = client.post(
+            "/v1/chat",
+            headers=auth(tenants[0]),
+            json={"message": message, "conversation_id": conversation_id},
+        )
+        assert later.json()["handoff"] is True
+
+    assert len(model.history_sizes) == 1
+    with admin_engine.connect() as conn:
+        rows = conn.execute(
+            text("SELECT role, content FROM messages WHERE conversation_id = :id ORDER BY id"),
+            {"id": conversation_id},
+        ).all()
+        updated_at = conn.execute(
+            text("SELECT updated_at FROM conversations WHERE id = :id"), {"id": conversation_id}
+        ).scalar_one()
+    assert [tuple(r) for r in rows[-2:]] == [("user", "hello?"), ("user", "my order is 1042")]
+    assert updated_at > handed_off_at
+
+    # The merchant's timeline shows them after the handoff.
+    monkeypatch.setattr("app.dashboard.router.get_engine", lambda: app_engine)
+    merchant = {"Authorization": f"Bearer {tokens.issue(tenants[0], SECRET, role='merchant')}"}
+    timeline = client.get(f"/v1/admin/conversations/{conversation_id}", headers=merchant).json()
+    assert [m["content"] for m in timeline["messages"][-2:]] == ["hello?", "my order is 1042"]
+
+
 def test_another_store_cannot_continue_the_conversation(
     client: TestClient, tenants: tuple[uuid.UUID, uuid.UUID]
 ) -> None:
