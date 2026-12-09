@@ -156,3 +156,25 @@ does not refund when an order is cancelled, so the cancel action runs only on un
 tells the merchant to cancel and refund a paid one in WooCommerce. Policies come from the plugin
 (`/wp-json/shopwright/v1/policies`), which reads the refund, terms, and privacy pages from
 WooCommerce and WordPress settings and the shipping page from its own.
+
+## 16. A chat turn leases its conversation instead of locking it
+
+A chat turn used to keep one transaction open, with a row lock on the conversation, from loading
+the history to saving the reply, model calls and store lookups included. Every shopper waiting
+on the model held a pooled connection, so a few slow replies exhausted the pool for all stores.
+
+A turn now takes a lease on its conversation (`turn_lease_id`, `turn_lease_until`) in a short
+transaction, runs the agent loop with no connection held, and saves in a second short
+transaction only if the lease is still its own. Each tool opens its own short tenant-scoped
+transaction, so a database error in one tool still stays in that tool. A second message to the
+same conversation while the lease is live gets `409` with `detail.code` `conversation_busy` and
+a `Retry-After`, and is not stored: the model would otherwise answer two messages against the
+same history and save two interleaved transcripts. The alternative, merging concurrent turns at
+save time, would replay a transcript the shopper never saw.
+
+The lease lasts `CHAT_TURN_LEASE_SECONDS` (180 by default), so a turn that crashed blocks its
+conversation at most that long; a turn that fails with an error gives the lease back at once. A
+turn that runs past its lease still saves, unless a newer message took the conversation over
+meanwhile; then it saves nothing and answers `409` `turn_superseded`. Its side effects stand: an
+action proposal it recorded stays for the merchant to review, and verification attempts count.
+

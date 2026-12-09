@@ -147,13 +147,14 @@ def run_turn(
 def _run(ctx: ToolContext, block: dict[str, Any], trace: list[TraceEvent]) -> dict[str, Any]:
     """Run one tool call; any failure becomes an ``is_error`` result for the model.
 
-    Each call runs in a savepoint, so a database error inside one tool is rolled back on its
-    own and leaves the turn's transaction usable for the next tool and for saving the turn.
+    On a shared connection each call runs in a savepoint, so a database error inside one tool
+    is rolled back on its own and leaves the transaction usable for the next tool and for saving
+    the turn. The chat endpoint shares none: each tool opens its own short transactions.
     """
     started = time.perf_counter()
     entry: dict[str, Any] = {"type": "tool_result", "tool_use_id": block["id"]}
     try:
-        with ctx.conn.begin_nested():
+        with ctx.tool_call():
             entry["content"] = run_tool(ctx, block["name"], block.get("input") or {})
     except (ToolInputError, KeyError) as exc:
         entry.update(content=f"Invalid tool input: {exc}", is_error=True)

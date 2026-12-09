@@ -4,7 +4,7 @@ from collections.abc import Iterator
 from dataclasses import replace
 
 import pytest
-from sqlalchemy import Connection, Engine, text
+from sqlalchemy import Engine, text
 
 from app.agent.tools import MAX_VERIFY_ATTEMPTS, ToolContext, ToolInputError, run_tool
 from app.connectors.documents import OrderDoc
@@ -112,6 +112,7 @@ def test_proposals_need_a_verified_order_and_only_record_a_request(
     result = json.loads(run_tool(ctx, "propose_action", args))
 
     assert result["status"] == "pending_review"
-    conn: Connection = ctx.conn
+    conn = ctx.conn
+    assert conn is not None
     row = conn.execute(text("SELECT kind, order_ref, status FROM action_proposals")).one()
     assert tuple(row) == ("refund", "1042", "pending")
