@@ -7,9 +7,11 @@ import httpx
 import pytest
 
 from app.connectors.shopify.client import (
+    PRODUCTS_QUERY,
     ShopifyError,
     ShopifyReadClient,
     listed,
+    product_from_graphql,
     product_from_webhook,
 )
 
@@ -150,6 +152,25 @@ def test_webhook_payload_maps_to_the_same_ids_as_graphql() -> None:
     assert doc.external_id == "gid://shopify/Product/7"
     assert (doc.price_min, doc.price_max) == (Decimal("40.00"), Decimal("45.00"))
     assert doc.available is True
+
+
+def test_both_mappings_carry_the_store_s_last_update_time() -> None:
+    hook = product_from_webhook(
+        {
+            "admin_graphql_api_id": "gid://shopify/Product/7",
+            "title": "Linen Shirt",
+            "status": "active",
+            "updated_at": "2026-12-01T10:00:00-05:00",
+        }
+    )
+    node = product_from_graphql({**product_node(7), "updatedAt": "2026-12-01T15:00:00Z"})
+    undated = product_from_webhook(
+        {"admin_graphql_api_id": "gid://shopify/Product/7", "title": "x", "updated_at": "soon"}
+    )
+
+    assert hook.updated_at == node.updated_at == datetime(2026, 12, 1, 15, tzinfo=UTC)
+    assert undated.updated_at is None
+    assert "updatedAt" in PRODUCTS_QUERY
 
 
 def order_page(name: str) -> httpx.Response:

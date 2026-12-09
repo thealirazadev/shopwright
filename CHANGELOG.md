@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- A Shopify product webhook older than the stored product is skipped. Shopify does not deliver
+  webhooks in order, so a late edit could overwrite a newer one, or a late draft webhook remove a
+  product that was back on sale, until the next full sync. Migration 0011 keeps the store's
+  `updated_at` per product; the full sync records it too, and a sync snapshot older than a
+  webhook no longer reverts it.
+
 - Messages a shopper sends after a handoff are stored, and the merchant sees them in the
   conversation's timeline; the conversation also moves up the handoff queue. They were answered
   with the handoff message and dropped, so a shopper who added an order number or a detail for

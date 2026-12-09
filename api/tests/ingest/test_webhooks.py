@@ -4,6 +4,7 @@ import hmac
 import json
 import uuid
 from collections.abc import Iterator
+from datetime import datetime
 
 import pytest
 from fastapi.testclient import TestClient
@@ -96,3 +97,51 @@ def test_bad_signature_is_rejected(client: TestClient, admin_engine: Engine) -> 
 def test_unrelated_topics_are_ignored(client: TestClient, admin_engine: Engine) -> None:
     assert post(client, "orders/create", {"id": 1}) == 200
     assert titles(admin_engine) == []
+
+
+def stored(admin_engine: Engine) -> list[tuple[object, ...]]:
+    with admin_engine.connect() as conn:
+        rows = conn.execute(text("SELECT title, store_updated_at FROM products")).all()
+    return [tuple(r) for r in rows]
+
+
+def at(stamp: str) -> datetime:
+    return datetime.fromisoformat(stamp)
+
+
+def test_an_update_older_than_the_stored_product_is_skipped(
+    client: TestClient, admin_engine: Engine
+) -> None:
+    newer = {**PAYLOAD, "title": "Storm Jacket", "updated_at": "2026-12-01T10:05:00-05:00"}
+    older = {**PAYLOAD, "title": "Rain Jacket", "updated_at": "2026-12-01T10:00:00-05:00"}
+
+    assert post(client, "products/update", newer) == 200
+    # Shopify does not promise delivery order: the earlier edit arrives last.
+    assert post(client, "products/update", older) == 200
+
+    assert stored(admin_engine) == [("Storm Jacket", at("2026-12-01T15:05:00+00:00"))]
+    assert titles(admin_engine) == ["Storm Jacket"]
+
+
+def test_a_late_draft_webhook_does_not_remove_a_newer_active_product(
+    client: TestClient, admin_engine: Engine
+) -> None:
+    active = {**PAYLOAD, "updated_at": "2026-12-01T12:00:00Z"}
+    draft = {**PAYLOAD, "status": "draft", "updated_at": "2026-12-01T11:00:00Z"}
+
+    post(client, "products/update", active)
+    post(client, "products/update", draft)
+
+    assert titles(admin_engine) == ["Rain Jacket"]
+
+
+def test_newer_and_undated_updates_still_apply(client: TestClient, admin_engine: Engine) -> None:
+    post(client, "products/update", {**PAYLOAD, "updated_at": "2026-12-01T10:00:00Z"})
+    post(client, "products/update", {**PAYLOAD, "title": "B", "updated_at": "2026-12-01T10:00:01Z"})
+    assert stored(admin_engine) == [("B", at("2026-12-01T10:00:01+00:00"))]
+
+    post(client, "products/update", {**PAYLOAD, "title": "C"})
+    assert stored(admin_engine) == [("C", None)]
+
+    post(client, "products/update", {**PAYLOAD, "status": "archived", "updated_at": "bad"})
+    assert stored(admin_engine) == []

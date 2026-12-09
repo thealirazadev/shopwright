@@ -7,6 +7,7 @@ client that the agent package is not allowed to import.
 import logging
 import time
 from collections.abc import Callable, Iterator
+from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
@@ -35,7 +36,7 @@ query Products($cursor: String, $query: String) {
   products(first: 50, after: $cursor, query: $query) {
     pageInfo { hasNextPage endCursor }
     nodes {
-      id title handle descriptionHtml status tracksInventory totalInventory
+      id title handle descriptionHtml status tracksInventory totalInventory updatedAt
       priceRangeV2 { minVariantPrice { amount } maxVariantPrice { amount } }
     }
   }
@@ -83,6 +84,7 @@ def product_from_graphql(node: dict[str, Any]) -> ProductDoc:
         price_min=_amount(prices.get("minVariantPrice")),
         price_max=_amount(prices.get("maxVariantPrice")),
         available=node.get("status") == "ACTIVE" and in_stock,
+        updated_at=_timestamp(node.get("updatedAt")),
     )
 
 
@@ -101,7 +103,24 @@ def product_from_webhook(payload: dict[str, Any]) -> ProductDoc:
         price_min=min(prices) if prices else None,
         price_max=max(prices) if prices else None,
         available=payload.get("status") == "active" and in_stock,
+        updated_at=webhook_updated_at(payload),
     )
+
+
+def webhook_updated_at(payload: dict[str, Any]) -> datetime | None:
+    """When the store last changed a product webhook's product, if it says."""
+    return _timestamp(payload.get("updated_at"))
+
+
+def _timestamp(value: Any) -> datetime | None:
+    """Shopify's ISO 8601 time with its offset; None if missing or unreadable."""
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo is not None else None
 
 
 def order_from_graphql(node: dict[str, Any]) -> OrderDoc:
