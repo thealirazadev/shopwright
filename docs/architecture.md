@@ -7,17 +7,17 @@ tenant-scoped table below follows the ADR-003 checklist: RLS enabled and forced,
 ## App flow
 
 ```
-Shopper ─► widget (signed JWT, per store) ─► POST /v1/chat (SSE)
+Shopper ─► widget (signed token, per store) ─► POST /v1/chat (JSON)
                                                  │
                                     agent loop (api/app/agent)
                                     │   model: Claude, tool use
                                     ├─► catalog tools ─► pgvector + products
                                     ├─► policy tools  ─► pgvector + policy chunks
-                                    ├─► order tools   ─► Shopify Admin API (read only)
+                                    ├─► order tools   ─► Shopify or WooCommerce API (read only)
                                     ├─► propose_action ─► action_proposals (pending)
                                     └─► handoff        ─► conversation status = handoff
-Merchant ─► dashboard ─► approvals queue ─► approve ─► Shopify Admin API (write)
-Shopify webhooks ─► ingest queue ─► chunk + embed ─► chunks table
+Merchant ─► dashboard ─► approvals queue ─► approve ─► Shopify or WooCommerce API (write)
+Store webhooks ─► signature check, applied inline ─► chunk + embed ─► chunks table
 ```
 
 ## Modules
@@ -31,7 +31,7 @@ Shopify webhooks ─► ingest queue ─► chunk + embed ─► chunks table
 | `rag` | Hybrid retrieval (vector plus keyword), returns chunks with stable source ids |
 | `agent` | The loop, tool definitions, system prompt, guardrails, traces |
 | `actions` | Proposals, approval and rejection, executing approved actions with the write client |
-| `chat` | HTTP and SSE endpoints, widget token verification, conversation storage |
+| `chat` | HTTP endpoints (JSON replies, no SSE yet), widget token verification, conversation storage |
 
 `agent` may import the read client and `actions.propose`. It may not import the write client or
 `actions.execute`; an import-boundary test enforces this.

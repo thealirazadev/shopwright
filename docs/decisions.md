@@ -85,9 +85,9 @@ precision.
 
 Full sync uses paginated Admin GraphQL rather than bulk operations: it is simpler and adequate
 for the catalog sizes in ADR-002, with stores above roughly 10k products as the point to revisit.
-Product webhooks are HMAC-verified and applied inline instead of through the Redis queue, since
-one product per call is small. Moving them to the queue is the fix if webhook latency or volume
-requires it.
+Product webhooks are HMAC-verified and applied inline rather than through a queue, since one
+product per call is small. The Redis queue in ADR-001 is not built yet; moving webhooks onto it is
+the fix if webhook latency or volume requires it.
 
 Shopify does not promise webhook order, and retries a failed delivery later, so an older edit
 can arrive after a newer one. Each product keeps the store's own `updated_at`

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- `docker compose` publishes Postgres and Redis on 127.0.0.1 only. Redis has no password and
+  Postgres uses the dev credentials, and both were reachable on every interface of the host.
+  Local development is unchanged. The architecture docs no longer describe an ingest queue, SSE
+  replies, or JWT widget tokens, none of which exist; `.env.example` lists `SHOPIFY_SCOPES`.
+
 - A Shopify product webhook older than the stored product is skipped. Shopify does not deliver
   webhooks in order, so a late edit could overwrite a newer one, or a late draft webhook remove a
   product that was back on sale, until the next full sync. Migration 0011 keeps the store's
