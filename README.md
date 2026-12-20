@@ -45,7 +45,7 @@ backend adds process start-up time, so it would not reflect the API.
 ```
 React dashboard (Vercel) ──► FastAPI core API
                                 │  Postgres + pgvector (Neon)
-                                │  Redis (Upstash)
+                                │  Redis (Upstash; queue planned, unused today)
                                 ├─► LLM client + RAG pipeline
   Shopify app (OAuth+webhooks) ─┤
   WooCommerce plugin (wc-auth) ──┘
