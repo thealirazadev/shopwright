@@ -104,3 +104,13 @@ jobs:
           cache-dependency-path: widget/package-lock.json
       - run: npm ci
       - run: npm run build
+
+  plugin:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Every plugin file parses (the runner's PHP)
+        run: |
+          php --version
+          find plugin-woocommerce -name '*.php' -print0 | xargs -0 -n1 php -l
