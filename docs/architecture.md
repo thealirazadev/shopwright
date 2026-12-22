@@ -33,8 +33,9 @@ Store webhooks ─► signature check, applied inline ─► chunk + embed ─�
 | `actions` | Proposals, approval and rejection, executing approved actions with the write client |
 | `chat` | HTTP endpoints (JSON replies, no SSE yet), widget token verification, conversation storage |
 
-`agent` may import the read client and `actions.propose`. It may not import the write client or
-`actions.execute`; an import-boundary test enforces this.
+`agent` and `chat` may import the read clients. They may not import the write clients or
+`actions`; an import-boundary test enforces this. The agent records a proposal by inserting it
+itself, and only `actions` executes one.
 
 ## Agent loop
 
@@ -44,10 +45,10 @@ One request = one shopper message. The loop runs until the model ends its turn, 
   and hands off.
 - A per-conversation token budget and a per-tenant monthly cost cap; over the cap, the widget
   shows a handoff message instead of calling the model.
-- Tool calls run sequentially, each with a timeout. A tool error is returned to the model as an
-  `is_error` tool result, never raised to the shopper.
-- Streaming: text deltas stream to the widget; tool calls appear as short status lines ("Checking
-  your order").
+- Tool calls run one at a time. Order lookups have a short time budget (two attempts of 8
+  seconds). A tool error is returned to the model as an `is_error` tool result, never raised to
+  the shopper.
+- Replies are not streamed yet: the widget gets the whole reply in one JSON response.
 
 - No transaction or lock is held while the model runs. A turn leases its conversation in a short
   transaction, runs the loop, and saves in another short transaction if the lease is still its
@@ -79,12 +80,13 @@ the verified widget token, never from tool input.
   scenarios plant instructions in product descriptions to prove it.
 - **Identity before order data.** Enforced in the tool layer, not just the prompt: `get_order` and
   `propose_action` check the conversation's verified-order set in code.
-- **No money movement from the agent.** Write calls exist only in `actions.execute`, reachable only
-  from an authenticated merchant approval.
+- **No money movement from the agent.** Write calls exist only in the write clients, used only by
+  `actions` on an authenticated merchant approval.
 - **Grounding.** The system prompt requires citing source ids for factual claims; the response
   renderer drops any citation id that was not returned by a tool in this conversation.
 - **PII.** Logs carry ids, not message text. Traces store message text inside the tenant's RLS
-  scope; retention is configurable per tenant (default 90 days).
+  scope. There is no retention job yet: they are kept until `customers/redact` erases a
+  shopper's conversations or `shop/redact` erases the store.
 
 ## Action proposals
 
