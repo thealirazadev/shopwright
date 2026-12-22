@@ -1,15 +1,16 @@
 import uuid
 from collections.abc import Sequence
 from decimal import Decimal
+from typing import Any
 
 import pytest
-from sqlalchemy import Engine
+from sqlalchemy import Connection, Engine
 
 from app.connectors.documents import PolicyDoc, ProductDoc
 from app.db import tenant_connection
 from app.ingest.sync import upsert_policy, upsert_product
-from app.rag.embedder import EmbeddingError, HashingEmbedder, InputType
-from app.rag.retrieval import _or_query, search
+from app.rag.embedder import Embedder, EmbeddingError, HashingEmbedder, InputType
+from app.rag.retrieval import Hit, _or_query, embed_query, search
 
 pytestmark = pytest.mark.usefixtures("clean_catalog")
 
@@ -40,6 +41,10 @@ QUERIES = {
 }
 
 
+def find(conn: Connection, query: str, embedder: Embedder, **options: Any) -> list[Hit]:
+    return search(conn, query, embed_query(query, embedder), **options)
+
+
 def seed(engine: Engine, tenant: uuid.UUID, catalog: dict[str, str]) -> None:
     embedder = HashingEmbedder()
     with tenant_connection(engine, tenant) as conn:
@@ -62,7 +67,7 @@ def test_seeded_queries_find_the_right_product(
     seed(app_engine, tenants[0], CATALOG)
 
     with tenant_connection(app_engine, tenants[0]) as conn:
-        top = {query: search(conn, query, HashingEmbedder(), limit=1) for query in QUERIES}
+        top = {query: find(conn, query, HashingEmbedder(), limit=1) for query in QUERIES}
 
     assert {query: hits[0].title for query, hits in top.items()} == QUERIES
 
@@ -75,7 +80,7 @@ def test_retrieval_never_crosses_stores(
     seed(app_engine, store_b, {"Garden Hose": "Fifty foot expandable hose."})
 
     with tenant_connection(app_engine, store_b) as conn:
-        hits = search(conn, "warm merino wool hat", HashingEmbedder(), limit=10)
+        hits = find(conn, "warm merino wool hat", HashingEmbedder(), limit=10)
 
     assert [hit.title for hit in hits] == ["Garden Hose"]
 
@@ -93,7 +98,7 @@ def test_source_type_filter_returns_only_policies(
     )
     with tenant_connection(app_engine, tenant) as conn:
         upsert_policy(conn, tenant, policy, HashingEmbedder())
-        hits = search(conn, "how do returns work", HashingEmbedder(), source_type="policy")
+        hits = find(conn, "how do returns work", HashingEmbedder(), source_type="policy")
 
     assert [hit.title for hit in hits] == ["Refund policy"]
 
@@ -129,8 +134,8 @@ def test_keyword_search_finds_words_with_accents(
     )
 
     with tenant_connection(app_engine, tenant) as conn:
-        size = search(conn, "welche größe", DownEmbedder())
-        cafe = search(conn, "café", DownEmbedder())
+        size = find(conn, "welche größe", DownEmbedder())
+        cafe = find(conn, "café", DownEmbedder())
 
     assert [hit.title for hit in size] == ["Lederjacke"]
     assert [hit.title for hit in cafe] == ["Café Table"]

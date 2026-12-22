@@ -20,7 +20,7 @@ from app.chat import tokens
 from app.chat.router import model_dependency
 from app.config import get_settings
 from app.main import app
-from app.rag.embedder import HashingEmbedder, get_embedder
+from app.rag.embedder import HashingEmbedder, InputType, get_embedder
 
 pytestmark = pytest.mark.usefixtures("clean_catalog")
 
@@ -312,3 +312,46 @@ def test_tools_read_in_their_own_transactions_scoped_to_the_store(
 
     assert '"title": "Canvas Tote"' in own.json()["reply"]
     assert other.json()["reply"] == "Invalid tool input: no such product"
+
+
+class CatalogSearch:
+    """Searches the catalog once, then answers."""
+
+    def create(
+        self, system: str, messages: Sequence[dict[str, Any]], tools: Sequence[dict[str, Any]]
+    ) -> ModelReply:
+        if isinstance(messages[-1]["content"], str):
+            call = {
+                "type": "tool_use",
+                "id": "s1",
+                "name": "search_catalog",
+                "input": {"query": "hat"},
+            }
+            return ModelReply("tool_use", [call])
+        return ModelReply("end_turn", [{"type": "text", "text": "Found it."}])
+
+
+class PoolWatchingEmbedder(HashingEmbedder):
+    """Notes how many pooled connections are checked out while a query is embedded."""
+
+    def __init__(self, engine: Engine) -> None:
+        self.engine = engine
+        self.checked_out: list[int] = []
+
+    def embed(self, texts: Sequence[str], *, input_type: InputType) -> list[list[float]]:
+        if input_type == "query":
+            self.checked_out.append(self.engine.pool.checkedout())  # type: ignore[attr-defined]
+        return super().embed(texts, input_type=input_type)
+
+
+def test_a_catalog_search_embeds_the_query_with_no_connection_held(
+    client: TestClient, small_pool: Engine, tenants: tuple[uuid.UUID, uuid.UUID]
+) -> None:
+    embedder = PoolWatchingEmbedder(small_pool)
+    app.dependency_overrides[model_dependency] = CatalogSearch
+    app.dependency_overrides[get_embedder] = lambda: embedder
+
+    response = client.post("/v1/chat", headers=auth(tenants[0]), json={"message": "a hat?"})
+
+    assert response.status_code == 200
+    assert embedder.checked_out == [0]

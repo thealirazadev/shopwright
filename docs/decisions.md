@@ -176,7 +176,8 @@ on the model held a pooled connection, so a few slow replies exhausted the pool 
 A turn now takes a lease on its conversation (`turn_lease_id`, `turn_lease_until`) in a short
 transaction, runs the agent loop with no connection held, and saves in a second short
 transaction only if the lease is still its own. Each tool opens its own short tenant-scoped
-transaction, so a database error in one tool still stays in that tool. A second message to the
+transaction, so a database error in one tool still stays in that tool. A search embeds the
+shopper's query before it opens that transaction, since the embedding API can take seconds too. A second message to the
 same conversation while the lease is live gets `409` with `detail.code` `conversation_busy` and
 a `Retry-After`, and is not stored: the model would otherwise answer two messages against the
 same history and save two interleaved transcripts. The alternative, merging concurrent turns at

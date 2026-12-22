@@ -18,7 +18,7 @@ from sqlalchemy import Connection, text
 
 from app.connectors.documents import OrderDoc, StoreError, normalize_order_number
 from app.rag.embedder import Embedder
-from app.rag.retrieval import Hit, search
+from app.rag.retrieval import Hit, embed_query, search
 
 
 def _schema(properties: dict[str, Any]) -> dict[str, Any]:
@@ -229,13 +229,12 @@ class ToolInputError(Exception):
 
 def run_tool(ctx: ToolContext, name: str, args: dict[str, Any]) -> str:
     """Execute one tool call and return its result as JSON text for the model."""
-    if name == "search_catalog":
+    if name in ("search_catalog", "search_policies"):
+        query = str(args["query"])
+        vector = embed_query(query, ctx.embedder)
+        source_type = "product" if name == "search_catalog" else "policy"
         with ctx.db() as conn:
-            hits = search(conn, str(args["query"]), ctx.embedder, source_type="product")
-        return json.dumps({"results": ctx._cite(hits)})
-    if name == "search_policies":
-        with ctx.db() as conn:
-            hits = search(conn, str(args["query"]), ctx.embedder, source_type="policy")
+            hits = search(conn, query, vector, source_type=source_type)
         return json.dumps({"results": ctx._cite(hits)})
     if name == "get_product":
         try:

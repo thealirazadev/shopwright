@@ -55,23 +55,33 @@ def _or_query(query: str) -> str:
     return " | ".join(_words(query))
 
 
+def embed_query(query: str, embedder: Embedder) -> list[float] | None:
+    """The query's vector, or None when the embedding API fails and only text search runs.
+
+    Call it before opening the connection for ``search``: the embedding API can take seconds,
+    and a shopper's turn should not hold a pooled connection in a transaction meanwhile.
+    """
+    try:
+        return embedder.embed([query], input_type="query")[0]
+    except EmbeddingError:
+        logger.warning("retrieval.vector_skipped")
+        return None
+
+
 def search(
     conn: Connection,
     query: str,
-    embedder: Embedder,
+    vector: list[float] | None,
     *,
     limit: int = 5,
     source_type: str | None = None,
 ) -> list[Hit]:
+    """Rank chunks for ``query``; ``vector`` is its embedding from embed_query, if any."""
     type_filter = "AND source_type = :type" if source_type else ""
     params: dict[str, object] = {"type": source_type, "k": CANDIDATES}
     rankings: list[list[uuid.UUID]] = []
 
-    try:
-        vector = embedder.embed([query], input_type="query")[0]
-    except EmbeddingError:
-        logger.warning("retrieval.vector_skipped")
-    else:
+    if vector is not None:
         rankings.append(
             list(
                 conn.execute(
