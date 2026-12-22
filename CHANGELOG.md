@@ -6,6 +6,10 @@
   queues a second proposal while the first is pending; the agent is told the request is already
   waiting. Duplicates could get a refund approved twice.
 
+- Product webhooks and the full sync embed a changed product before they open its database
+  transaction, so a burst of webhooks while the embedding API is slow no longer holds a pooled
+  connection per webhook that the chat endpoint shares.
+
 - A catalog or policy search embeds the shopper's query before it opens its database
   transaction. The embedding call can take seconds when the API is slow or retrying, and each
   such search held a pooled connection in a transaction meanwhile.

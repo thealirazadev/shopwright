@@ -19,7 +19,7 @@ from app.connectors.woocommerce.connect import valid_store_id
 from app.connectors.woocommerce.write import WEBHOOK_TOPICS
 from app.crypto import get_cipher
 from app.db import get_engine, tenant_connection
-from app.ingest.sync import delete_product, upsert_product
+from app.ingest.sync import delete_product, store_product
 from app.ingest.webhooks import verify_webhook
 from app.rag.embedder import get_embedder
 
@@ -37,12 +37,13 @@ def _store(store: str) -> StoreAccess | None:
 
 
 def _apply(access: StoreAccess, topic: str, payload: dict[str, Any]) -> None:
-    with tenant_connection(get_engine(), access.tenant_id) as conn:
-        if topic == "product.deleted" or not listed(payload):
+    engine = get_engine()
+    if topic == "product.deleted" or not listed(payload):
+        with tenant_connection(engine, access.tenant_id) as conn:
             delete_product(conn, f"wc:product:{payload['id']}")
-        else:
-            doc = product_from_rest(payload)
-            upsert_product(conn, access.tenant_id, access.shop, doc, get_embedder())
+    else:
+        doc = product_from_rest(payload)
+        store_product(engine, access.tenant_id, access.shop, doc, get_embedder())
 
 
 @router.post("")

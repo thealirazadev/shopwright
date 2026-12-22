@@ -5,11 +5,17 @@ from datetime import UTC, datetime
 from decimal import Decimal
 
 import pytest
-from sqlalchemy import Engine, text
+from sqlalchemy import Engine, create_engine, text
 
 from app.connectors.documents import PolicyDoc, ProductDoc
 from app.db import tenant_connection
-from app.ingest.sync import embed_missing, sync_store, upsert_policy, upsert_product
+from app.ingest.sync import (
+    embed_missing,
+    store_product,
+    sync_store,
+    upsert_policy,
+    upsert_product,
+)
 from app.rag.embedder import EmbeddingError, HashingEmbedder, InputType
 
 pytestmark = pytest.mark.usefixtures("clean_catalog")
@@ -60,6 +66,34 @@ def test_unchanged_content_is_not_re_embedded(
 
     assert embedder.calls == 1
     assert [embedded for _, embedded in chunk_rows(app_engine, tenant)] == [True]
+
+
+class PoolWatchingEmbedder(CountingEmbedder):
+    def __init__(self, engine: Engine) -> None:
+        super().__init__()
+        self.engine = engine
+        self.checked_out: list[int] = []
+
+    def embed(self, texts: Sequence[str], *, input_type: InputType) -> list[list[float]]:
+        self.checked_out.append(self.engine.pool.checkedout())  # type: ignore[attr-defined]
+        return super().embed(texts, input_type=input_type)
+
+
+def test_store_product_embeds_with_no_connection_held(
+    app_engine: Engine, tenants: tuple[uuid.UUID, uuid.UUID]
+) -> None:
+    tenant = tenants[0]
+    engine = create_engine(app_engine.url)
+    embedder = PoolWatchingEmbedder(engine)
+    try:
+        assert store_product(engine, tenant, SHOP, product(1), embedder) is True
+        assert store_product(engine, tenant, SHOP, product(1), embedder) is False
+        assert store_product(engine, tenant, SHOP, product(1, "Heavyweight."), embedder) is True
+    finally:
+        engine.dispose()
+
+    assert embedder.checked_out == [0, 0]
+    assert len(chunk_rows(app_engine, tenant)) == 1
 
 
 def test_changed_content_replaces_its_chunks(

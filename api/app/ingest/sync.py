@@ -3,6 +3,8 @@
 A source is re-chunked and re-embedded only when its content hash changes; a new link alone
 is written to its chunks without embedding again. If the embedding call fails, chunks are
 stored with a NULL embedding so text search still works, and embed_missing fills them in later.
+Webhooks and the full sync store products with store_product, which calls the embedding API
+before it opens a transaction.
 """
 
 import logging
@@ -36,6 +38,27 @@ class SyncStats:
     policies_removed: int = 0
 
 
+@dataclass(frozen=True)
+class Embedded:
+    """A source's text split into chunks, with each chunk's vector (None until embed_missing)."""
+
+    pieces: list[str]
+    vectors: list[str | None]
+
+
+def embed_text(body: str, embedder: Embedder, source: str) -> Embedded:
+    """Split and embed ``body``. A failed embedding call stores the chunks without vectors."""
+    pieces = split_text(body)
+    try:
+        vectors: list[str | None] = [
+            to_pgvector(v) for v in embedder.embed(pieces, input_type="document")
+        ]
+    except EmbeddingError:
+        logger.warning("ingest.embedding_deferred", extra={"source": source})
+        vectors = [None] * len(pieces)
+    return Embedded(pieces, vectors)
+
+
 def _replace_chunks(
     conn: Connection,
     tenant_id: uuid.UUID,
@@ -43,21 +66,13 @@ def _replace_chunks(
     source_id: uuid.UUID,
     title: str,
     url: str | None,
-    body: str,
-    embedder: Embedder,
+    embedded: Embedded,
 ) -> None:
     conn.execute(
         text("DELETE FROM chunks WHERE source_type = :type AND source_id = :id"),
         {"type": source_type, "id": source_id},
     )
-    pieces = split_text(body)
-    vectors: list[str | None]
-    try:
-        vectors = [to_pgvector(v) for v in embedder.embed(pieces, input_type="document")]
-    except EmbeddingError:
-        logger.warning("ingest.embedding_deferred", extra={"source_id": str(source_id)})
-        vectors = [None] * len(pieces)
-    for position, (piece, vector) in enumerate(zip(pieces, vectors, strict=True)):
+    for position, (piece, vector) in enumerate(zip(embedded.pieces, embedded.vectors, strict=True)):
         conn.execute(
             text(
                 """
@@ -81,9 +96,17 @@ def _replace_chunks(
 
 
 def upsert_product(
-    conn: Connection, tenant_id: uuid.UUID, shop: str, doc: ProductDoc, embedder: Embedder
+    conn: Connection,
+    tenant_id: uuid.UUID,
+    shop: str,
+    doc: ProductDoc,
+    embedder: Embedder,
+    embedded: Embedded | None = None,
 ) -> bool:
     """Store one product; return True when its searchable content changed.
+
+    ``embedded`` is the product's text already embedded (store_product does that before it
+    opens a transaction); without it a changed product is embedded here.
 
     A product the store changed before the stored version (``doc.updated_at`` older than the
     stored ``store_updated_at``) is skipped. The check is part of the upsert, so two webhooks
@@ -134,8 +157,31 @@ def upsert_product(
     if existing is not None and existing.content_hash == digest:
         _relink_chunks(conn, "product", product_id, url)
         return False
-    _replace_chunks(conn, tenant_id, "product", product_id, doc.title, url, body, embedder)
+    if embedded is None:
+        embedded = embed_text(body, embedder, doc.external_id)
+    _replace_chunks(conn, tenant_id, "product", product_id, doc.title, url, embedded)
     return True
+
+
+def store_product(
+    engine: Engine, tenant_id: uuid.UUID, shop: str, doc: ProductDoc, embedder: Embedder
+) -> bool:
+    """upsert_product with the embedding call outside any transaction.
+
+    The embedding API can take seconds when it is slow or retrying; a webhook burst would
+    otherwise hold that many pooled connections, which the chat endpoint shares, meanwhile.
+    """
+    body = product_text(doc)
+    with tenant_connection(engine, tenant_id) as conn:
+        stored = conn.execute(
+            text("SELECT content_hash FROM products WHERE external_id = :ext"),
+            {"ext": doc.external_id},
+        ).scalar()
+    embedded = None
+    if stored != content_hash(body):
+        embedded = embed_text(body, embedder, doc.external_id)
+    with tenant_connection(engine, tenant_id) as conn:
+        return upsert_product(conn, tenant_id, shop, doc, embedder, embedded)
 
 
 def _relink_chunks(
@@ -219,7 +265,8 @@ def upsert_policy(
             "hash": digest,
         },
     ).scalar_one()
-    _replace_chunks(conn, tenant_id, "policy", policy_id, doc.title, doc.url, body, embedder)
+    embedded = embed_text(body, embedder, doc.kind)
+    _replace_chunks(conn, tenant_id, "policy", policy_id, doc.title, doc.url, embedded)
     return True
 
 
@@ -239,8 +286,7 @@ def sync_store(
     seen: set[str] = set()
     for doc in client.iter_products():
         seen.add(doc.external_id)
-        with tenant_connection(engine, tenant_id) as conn:
-            stats.products_changed += upsert_product(conn, tenant_id, shop, doc, embedder)
+        stats.products_changed += store_product(engine, tenant_id, shop, doc, embedder)
 
     with tenant_connection(engine, tenant_id) as conn:
         stored = conn.execute(text("SELECT external_id FROM products")).scalars().all()

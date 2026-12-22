@@ -28,7 +28,7 @@ from app.config import get_settings
 from app.connectors.shopify.client import listed, product_from_webhook, webhook_updated_at
 from app.connectors.shopify.service import mark_uninstalled, redact_shop
 from app.db import get_engine, tenant_connection
-from app.ingest.sync import delete_product, upsert_product
+from app.ingest.sync import delete_product, store_product
 from app.rag.embedder import get_embedder
 
 logger = logging.getLogger(__name__)
@@ -60,12 +60,14 @@ def _apply(topic: str, shop: str, payload: dict[str, Any]) -> None:
     if tenant_id is None:
         logger.info("webhook.unknown_shop", extra={"shop": shop})
         return
-    with tenant_connection(get_engine(), tenant_id) as conn:
+    engine = get_engine()
+    if topic != "products/delete" and listed(payload):
+        store_product(engine, tenant_id, shop, product_from_webhook(payload), get_embedder())
+        return
+    with tenant_connection(engine, tenant_id) as conn:
         external_id = f"gid://shopify/Product/{payload['id']}"
         if topic == "products/delete":
             delete_product(conn, external_id)
-        elif listed(payload):
-            upsert_product(conn, tenant_id, shop, product_from_webhook(payload), get_embedder())
         else:
             # Off sale: removed, unless the stored product is a newer change than this one.
             delete_product(conn, external_id, webhook_updated_at(payload))
