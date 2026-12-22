@@ -39,7 +39,7 @@ def verify_authorize_callback(params: Mapping[str, str], api_secret: str) -> boo
         if key not in ("hmac", "signature")
     )
     expected = hmac.new(api_secret.encode(), message.encode(), hashlib.sha256).hexdigest()
-    return hmac.compare_digest(expected, received)
+    return hmac.compare_digest(expected.encode(), received.encode())
 
 
 def sign_state(shop: str, api_secret: str, *, now: float | None = None) -> str:
@@ -59,7 +59,7 @@ def verify_state(state: str, shop: str, api_secret: str, *, now: float | None = 
     if not (0 <= current - issued <= _STATE_TTL_SECONDS):
         return False
     expected = _state_signature(shop, issued, api_secret)
-    return hmac.compare_digest(expected, signature)
+    return hmac.compare_digest(expected.encode(), signature.encode())
 
 
 def _state_signature(shop: str, issued: int, api_secret: str) -> str:

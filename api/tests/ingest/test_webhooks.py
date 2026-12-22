@@ -94,6 +94,20 @@ def test_bad_signature_is_rejected(client: TestClient, admin_engine: Engine) -> 
     assert titles(admin_engine) == []
 
 
+def test_a_signature_with_non_ascii_characters_is_rejected(client: TestClient) -> None:
+    response = client.post(
+        "/webhooks/shopify",
+        content=json.dumps(PAYLOAD).encode(),
+        headers=[
+            (b"X-Shopify-Hmac-Sha256", "sïgnature".encode("latin-1")),
+            (b"X-Shopify-Topic", b"products/create"),
+            (b"X-Shopify-Shop-Domain", SHOP.encode()),
+        ],
+    )
+
+    assert response.status_code == 401
+
+
 def test_unrelated_topics_are_ignored(client: TestClient, admin_engine: Engine) -> None:
     assert post(client, "orders/create", {"id": 1}) == 200
     assert titles(admin_engine) == []

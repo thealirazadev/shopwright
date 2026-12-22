@@ -43,7 +43,7 @@ LIFECYCLE_TOPICS = {"app/uninstalled", *PRIVACY_TOPICS}
 
 def verify_webhook(raw_body: bytes, signature: str, secret: str) -> bool:
     digest = hmac.new(secret.encode(), raw_body, hashlib.sha256).digest()
-    return hmac.compare_digest(base64.b64encode(digest).decode(), signature)
+    return hmac.compare_digest(base64.b64encode(digest), signature.encode())
 
 
 def _tenant_for_shop(shop: str) -> uuid.UUID | None:

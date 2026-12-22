@@ -50,6 +50,10 @@ class TestCallbackHmac:
     def test_missing_hmac_fails(self) -> None:
         assert not oauth.verify_authorize_callback({"shop": SHOP, "code": "abc"}, SECRET)
 
+    def test_non_ascii_hmac_fails(self) -> None:
+        params = {"shop": SHOP, "code": "abc", "hmac": "é"}
+        assert not oauth.verify_authorize_callback(params, SECRET)
+
 
 class TestState:
     def test_round_trip(self) -> None:
@@ -64,7 +68,7 @@ class TestState:
         state = oauth.sign_state(SHOP, SECRET, now=1_700_000_000)
         assert not oauth.verify_state(state, "other.myshopify.com", SECRET, now=1_700_000_100)
 
-    @pytest.mark.parametrize("state", ["", "garbage", "notanint.abc"])
+    @pytest.mark.parametrize("state", ["", "garbage", "notanint.abc", "1700000000.é"])
     def test_malformed_state_fails(self, state: str) -> None:
         assert not oauth.verify_state(state, SHOP, SECRET, now=1_700_000_100)
 

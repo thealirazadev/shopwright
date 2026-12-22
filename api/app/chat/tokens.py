@@ -47,7 +47,7 @@ def verify(token: str, secret: str, role: str = "widget") -> uuid.UUID:
     except ValueError as exc:
         raise TokenError("malformed token") from exc
     expected = _b64(hmac.new(secret.encode(), payload.encode(), hashlib.sha256).digest())
-    if not hmac.compare_digest(expected, signature):
+    if not hmac.compare_digest(expected.encode(), signature.encode()):
         raise TokenError("bad signature")
     try:
         data = json.loads(_unb64(payload))

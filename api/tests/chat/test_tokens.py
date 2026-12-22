@@ -19,8 +19,9 @@ def test_round_trip() -> None:
         tokens.issue(TENANT, "other-secret"),
         tokens.issue(TENANT, SECRET, ttl_seconds=-1),
         tokens.issue(TENANT, SECRET)[:-2] + "xx",
+        tokens.issue(TENANT, SECRET)[:-1] + "é",
     ],
-    ids=["malformed", "wrong-secret", "expired", "tampered"],
+    ids=["malformed", "wrong-secret", "expired", "tampered", "non-ascii"],
 )
 def test_rejected_tokens(token: str) -> None:
     with pytest.raises(tokens.TokenError):
