@@ -10,7 +10,7 @@ from app.chat import tokens
 from app.config import get_settings
 from app.connectors.documents import normalize_order_number
 from app.connectors.shopify.write import ShopifyWriteClient
-from app.connectors.stores import load_access
+from app.connectors.stores import is_installed, load_access
 from app.connectors.woocommerce.write import WooCommerceWriteClient
 from app.crypto import get_cipher
 from app.db import get_engine, tenant_connection
@@ -21,9 +21,13 @@ router = APIRouter(prefix="/v1/admin", tags=["approvals"])
 def merchant_tenant(authorization: Annotated[str, Header()] = "") -> uuid.UUID:
     token = authorization.removeprefix("Bearer ").strip()
     try:
-        return tokens.verify(token, get_settings().widget_token_secret, role="merchant")
+        tenant_id = tokens.verify(token, get_settings().widget_token_secret, role="merchant")
     except tokens.TokenError as exc:
         raise HTTPException(status_code=401, detail="invalid merchant token") from exc
+    # An uninstalled store's merchant token no longer opens its conversations or proposals.
+    if not is_installed(get_engine(), tenant_id):
+        raise HTTPException(status_code=401, detail="invalid merchant token")
+    return tenant_id
 
 
 class StoreWriter:

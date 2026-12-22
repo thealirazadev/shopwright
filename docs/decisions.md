@@ -131,6 +131,10 @@ one-hour token binds the session to one store and carries the widget role, and t
 in section 5 are the abuse control. CORS allows `*` by default because authentication is a bearer
 header, never a cookie; `CORS_ORIGINS` restricts it in production.
 
+Tokens are stateless, so an uninstall cannot revoke one. Both APIs also check that the token's
+store is still connected (one indexed read per request), so a token issued before an uninstall
+stops working at once instead of at its expiry.
+
 ## 12. Errors and logs carry no shopper data
 
 The API has one error envelope, and shoppers never see stack traces or provider errors. Tool

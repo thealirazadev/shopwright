@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Widget and merchant tokens stop working when their store uninstalls. A token issued before
+  the uninstall stayed valid until it expired (an hour for the widget, eight for the dashboard),
+  so the assistant kept answering from the store's catalog and the dashboard kept showing its
+  conversations, and once `shop/redact` erased the store a chat message failed with a 500.
+
 - Two conversations asking for the same refund, return, or cancellation at the same moment no
   longer both record it. The check for a pending request and the insert now hold a per-order
   lock, so the second waits for the first and is told the request is already waiting.

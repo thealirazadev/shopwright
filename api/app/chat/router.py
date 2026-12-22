@@ -18,7 +18,7 @@ from app.chat.verify_limit import PostgresVerifyLimiter, client_key
 from app.config import get_settings
 from app.connectors.documents import OrderDoc
 from app.connectors.shopify.oauth import valid_shop_domain
-from app.connectors.stores import StoreClient, load_access, read_client
+from app.connectors.stores import StoreClient, is_installed, load_access, read_client
 from app.connectors.woocommerce.connect import valid_store_id
 from app.crypto import get_cipher
 from app.db import get_engine, tenant_connection
@@ -48,9 +48,14 @@ class ChatResponse(BaseModel):
 def tenant_from_token(authorization: Annotated[str, Header()] = "") -> uuid.UUID:
     token = authorization.removeprefix("Bearer ").strip()
     try:
-        return tokens.verify(token, get_settings().widget_token_secret)
+        tenant_id = tokens.verify(token, get_settings().widget_token_secret)
     except tokens.TokenError as exc:
         raise HTTPException(status_code=401, detail="invalid widget token") from exc
+    # A token issued before the store uninstalled stays valid until it expires; the store's
+    # assistant must not keep answering from its catalog, or fail once shop/redact erased it.
+    if not is_installed(get_engine(), tenant_id):
+        raise HTTPException(status_code=401, detail="invalid widget token")
+    return tenant_id
 
 
 def model_dependency() -> Model:

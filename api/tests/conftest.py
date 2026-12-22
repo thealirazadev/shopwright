@@ -70,6 +70,15 @@ def tenants(admin_engine: Engine) -> tuple[uuid.UUID, uuid.UUID]:
                 """
             )
         ).fetchall()
+        # Each has a connected store: the chat and merchant APIs refuse a token whose store
+        # uninstalled.
+        for row, name in zip(rows, ("tenant-a", "tenant-b"), strict=True):
+            conn.execute(
+                text(
+                    "INSERT INTO stores (tenant_id, shop_domain, access_token) VALUES (:t, :s, 'x')"
+                ),
+                {"t": row[0], "s": f"{name}.myshopify.com"},
+            )
     return rows[0][0], rows[1][0]
 
 

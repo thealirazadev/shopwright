@@ -64,6 +64,19 @@ def load_access(
     )
 
 
+def is_installed(engine: Engine, tenant_id: uuid.UUID) -> bool:
+    """Whether the tenant still has a connected store. Tokens outlive an uninstall (up to their
+    expiry), so the APIs that take them check this too."""
+    with engine.connect() as conn:
+        found = conn.execute(
+            text(
+                "SELECT 1 FROM stores WHERE tenant_id = :tenant AND uninstalled_at IS NULL LIMIT 1"
+            ),
+            {"tenant": tenant_id},
+        ).first()
+    return found is not None
+
+
 def read_client(access: StoreAccess, **budget: Any) -> ShopifyReadClient | WooCommerceClient:
     """A read client for the store. ``budget`` sets timeout, max_retries, and max_delay."""
     if access.platform == "woocommerce":
