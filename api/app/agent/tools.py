@@ -311,6 +311,14 @@ def _verify_customer(ctx: ToolContext, order_number: str, email: str) -> str:
     return json.dumps({"verified": True, "order_number": number})
 
 
+def lock_proposals(conn: Connection, tenant_id: uuid.UUID, kind: str, order_number: str) -> None:
+    """Hold the right to add a proposal of ``kind`` for the order until the transaction ends."""
+    conn.execute(
+        text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+        {"key": f"proposal:{tenant_id}:{kind}:{order_number}"},
+    )
+
+
 def _propose(ctx: ToolContext, args: dict[str, Any]) -> str:
     number = ctx._verified(str(args["order_number"]))
     kind = str(args["kind"])
@@ -320,7 +328,9 @@ def _propose(ctx: ToolContext, args: dict[str, Any]) -> str:
         raise ToolInputError("requests cannot be recorded here; offer a handoff")
     with ctx.db() as conn:
         # One pending request per order and kind: a shopper who asks again, in this or another
-        # conversation, must not put the same refund in front of the merchant twice.
+        # conversation, must not put the same refund in front of the merchant twice. Two
+        # conversations asking at the same moment take turns, so both cannot miss the other.
+        lock_proposals(conn, ctx.tenant_id, kind, number)
         pending = conn.execute(
             text(
                 "SELECT id FROM action_proposals WHERE tenant_id = :t AND kind = :kind "

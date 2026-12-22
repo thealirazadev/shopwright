@@ -1,4 +1,5 @@
 import json
+import threading
 import uuid
 from collections.abc import Iterator
 from dataclasses import replace
@@ -6,7 +7,13 @@ from dataclasses import replace
 import pytest
 from sqlalchemy import Engine, text
 
-from app.agent.tools import MAX_VERIFY_ATTEMPTS, ToolContext, ToolInputError, run_tool
+from app.agent.tools import (
+    MAX_VERIFY_ATTEMPTS,
+    ToolContext,
+    ToolInputError,
+    lock_proposals,
+    run_tool,
+)
 from app.connectors.documents import OrderDoc
 from app.db import tenant_connection
 from app.rag.embedder import HashingEmbedder
@@ -135,3 +142,47 @@ def test_a_repeated_request_for_the_same_order_is_recorded_once(ctx: ToolContext
         ("cancel", "arrived damaged"),
         ("refund", "arrived damaged"),
     ]
+
+
+def test_two_conversations_asking_at_once_record_one_request(
+    app_engine: Engine, tenants: tuple[uuid.UUID, uuid.UUID]
+) -> None:
+    tenant = tenants[0]
+    refund = {"kind": "refund", "order_number": "1042", "reason": "arrived damaged"}
+    with tenant_connection(app_engine, tenant) as conn:
+        conversation = conn.execute(
+            text("INSERT INTO conversations (tenant_id) VALUES (:t) RETURNING id"), {"t": tenant}
+        ).scalar_one()
+    ctx = ToolContext(
+        None,
+        HashingEmbedder(),
+        connect=lambda: tenant_connection(app_engine, tenant),
+        orders=FakeOrders(),
+        conversation_id=conversation,
+        tenant_id=tenant,
+        verified_orders={"1042"},
+    )
+    result: dict[str, str] = {}
+
+    # Another conversation is mid-way through recording the same request, not yet committed.
+    with tenant_connection(app_engine, tenant) as other:
+        lock_proposals(other, tenant, "refund", "1042")
+        other.execute(
+            text(
+                "INSERT INTO action_proposals (tenant_id, conversation_id, kind, order_ref, "
+                "reason, policy_sources) VALUES (:t, :c, 'refund', '1042', 'first', '[]')"
+            ),
+            {"t": tenant, "c": conversation},
+        )
+        worker = threading.Thread(
+            target=lambda: result.update(json.loads(run_tool(ctx, "propose_action", refund)))
+        )
+        worker.start()
+        worker.join(timeout=1)
+        assert worker.is_alive(), "the second request must wait for the first to commit"
+    worker.join(timeout=10)
+
+    assert "already waiting" in result["message"]
+    with tenant_connection(app_engine, tenant) as conn:
+        reasons = conn.execute(text("SELECT reason FROM action_proposals")).scalars().all()
+    assert reasons == ["first"]

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Two conversations asking for the same refund, return, or cancellation at the same moment no
+  longer both record it. The check for a pending request and the insert now hold a per-order
+  lock, so the second waits for the first and is told the request is already waiting.
+
 - A product webhook sent before a product was deleted or taken off sale, but delivered after
   it, no longer puts the product back. Removing a product deleted its row and the `updated_at`
   the stale-webhook check compares against, so a late create or update was applied and the
