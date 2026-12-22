@@ -17,8 +17,8 @@ from sqlalchemy import Engine
 from app.connectors.documents import StoreError
 from app.connectors.stores import load_access, read_client
 from app.crypto import get_cipher
-from app.db import get_engine, tenant_connection
-from app.ingest.sync import SyncStats, embed_missing, sync_store
+from app.db import get_engine
+from app.ingest.sync import SyncStats, fill_missing_embeddings, sync_store
 from app.rag.embedder import Embedder, EmbeddingError, get_embedder
 
 logger = logging.getLogger(__name__)
@@ -39,10 +39,8 @@ def sync_shop(engine: Engine, shop: str, embedder: Embedder) -> SyncStats | None
     finally:
         client.close()
     try:
-        while True:
-            with tenant_connection(engine, access.tenant_id) as conn:
-                if not embed_missing(conn, embedder):
-                    break
+        while fill_missing_embeddings(engine, access.tenant_id, embedder):
+            pass
     except EmbeddingError:
         # Text search still finds these chunks; the next run fills the vectors.
         logger.warning("ingest.embedding_deferred", extra={"shop": shop})

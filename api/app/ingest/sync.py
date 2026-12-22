@@ -383,6 +383,36 @@ def sync_store(
     return stats
 
 
+def fill_missing_embeddings(
+    engine: Engine, tenant_id: uuid.UUID, embedder: Embedder, limit: int = 256
+) -> int:
+    """embed_missing with the embedding call outside any transaction; returns vectors written.
+
+    The chunks are read in one short transaction and written in another, so a slow or retrying
+    embedding API holds no pooled connection meanwhile. A chunk replaced in between (chunks are
+    deleted and inserted, never edited) is left alone, and its replacement is embedded later.
+    """
+    with tenant_connection(engine, tenant_id) as conn:
+        rows = conn.execute(
+            text("SELECT id, content FROM chunks WHERE embedding IS NULL LIMIT :limit"),
+            {"limit": limit},
+        ).all()
+    if not rows:
+        return 0
+    vectors = embedder.embed([row.content for row in rows], input_type="document")
+    written = 0
+    with tenant_connection(engine, tenant_id) as conn:
+        for row, vector in zip(rows, vectors, strict=True):
+            written += conn.execute(
+                text(
+                    "UPDATE chunks SET embedding = CAST(:v AS vector) "
+                    "WHERE id = :id AND embedding IS NULL"
+                ),
+                {"v": to_pgvector(vector), "id": row.id},
+            ).rowcount
+    return written
+
+
 def embed_missing(conn: Connection, embedder: Embedder, limit: int = 256) -> int:
     """Embed chunks stored without a vector. Returns how many were filled."""
     rows = conn.execute(

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- The sync's backfill of chunks stored without a vector (after an embedding outage) calls the
+  embedding API outside its database transaction, as product webhooks and searches already do,
+  so a slow or retrying API no longer holds a pooled connection for each batch.
+
 - Widget and merchant tokens stop working when their store uninstalls. A token issued before
   the uninstall stayed valid until it expired (an hour for the widget, eight for the dashboard),
   so the assistant kept answering from the store's catalog and the dashboard kept showing its

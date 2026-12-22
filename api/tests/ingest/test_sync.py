@@ -11,6 +11,7 @@ from app.connectors.documents import PolicyDoc, ProductDoc
 from app.db import tenant_connection
 from app.ingest.sync import (
     embed_missing,
+    fill_missing_embeddings,
     store_product,
     sync_store,
     upsert_policy,
@@ -266,3 +267,28 @@ def test_a_full_sync_snapshot_older_than_a_webhook_keeps_the_newer_product(
 
 def at(hour: int, minute: int) -> datetime:
     return datetime(2026, 12, 1, hour, minute, tzinfo=UTC)
+
+
+def test_missing_vectors_are_filled_without_a_transaction_open(
+    app_engine: Engine, tenants: tuple[uuid.UUID, uuid.UUID]
+) -> None:
+    tenant = tenants[0]
+    with tenant_connection(app_engine, tenant) as conn:
+        upsert_product(conn, tenant, SHOP, product(1), CountingEmbedder(fail=True))
+        upsert_product(conn, tenant, SHOP, product(2), CountingEmbedder(fail=True))
+
+    checked_out: list[int] = []
+
+    class Watching(HashingEmbedder):
+        """Records how many connections the pool had checked out while it embedded."""
+
+        def embed(self, texts: Sequence[str], *, input_type: InputType) -> list[list[float]]:
+            checked_out.append(app_engine.pool.checkedout())  # type: ignore[attr-defined]
+            return super().embed(texts, input_type=input_type)
+
+    embedder = Watching()
+    assert fill_missing_embeddings(app_engine, tenant, embedder) == 2
+    assert fill_missing_embeddings(app_engine, tenant, embedder) == 0
+
+    assert checked_out == [0]
+    assert [embedded for _, embedded in chunk_rows(app_engine, tenant)] == [True, True]
