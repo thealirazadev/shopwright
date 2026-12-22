@@ -116,3 +116,22 @@ def test_proposals_need_a_verified_order_and_only_record_a_request(
     assert conn is not None
     row = conn.execute(text("SELECT kind, order_ref, status FROM action_proposals")).one()
     assert tuple(row) == ("refund", "1042", "pending")
+
+
+def test_a_repeated_request_for_the_same_order_is_recorded_once(ctx: ToolContext) -> None:
+    call(ctx, "verify_customer", order_number="1042", email="sam@example.com")
+    refund = {"kind": "refund", "order_number": "1042", "reason": "arrived damaged"}
+
+    first = call(ctx, "propose_action", **refund)
+    again = call(ctx, "propose_action", **{**refund, "reason": "still waiting"})
+    cancel = call(ctx, "propose_action", **{**refund, "kind": "cancel"})
+
+    assert first["status"] == again["status"] == cancel["status"] == "pending_review"
+    assert "already waiting" in str(again["message"])
+    conn = ctx.conn
+    assert conn is not None
+    rows = conn.execute(text("SELECT kind, reason FROM action_proposals ORDER BY kind")).all()
+    assert [tuple(r) for r in rows] == [
+        ("cancel", "arrived damaged"),
+        ("refund", "arrived damaged"),
+    ]

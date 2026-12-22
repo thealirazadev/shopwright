@@ -319,6 +319,22 @@ def _propose(ctx: ToolContext, args: dict[str, Any]) -> str:
     if ctx.conversation_id is None or ctx.tenant_id is None:
         raise ToolInputError("requests cannot be recorded here; offer a handoff")
     with ctx.db() as conn:
+        # One pending request per order and kind: a shopper who asks again, in this or another
+        # conversation, must not put the same refund in front of the merchant twice.
+        pending = conn.execute(
+            text(
+                "SELECT id FROM action_proposals WHERE tenant_id = :t AND kind = :kind "
+                "AND order_ref = :order AND status = 'pending' LIMIT 1"
+            ),
+            {"t": ctx.tenant_id, "kind": kind, "order": number},
+        ).scalar()
+        if pending is not None:
+            return json.dumps(
+                {
+                    "status": "pending_review",
+                    "message": "This request is already waiting for the store team to review.",
+                }
+            )
         proposal_id: uuid.UUID = conn.execute(
             text(
                 """
