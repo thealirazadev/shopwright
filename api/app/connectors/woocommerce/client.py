@@ -10,6 +10,7 @@ import logging
 import re
 import time
 from collections.abc import Callable, Iterator
+from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -68,7 +69,20 @@ def product_from_rest(item: dict[str, Any]) -> ProductDoc:
         and bool(item.get("purchasable"))
         and item.get("stock_status") != "outofstock",
         url=item.get("permalink") or None,
+        updated_at=modified_at(item),
     )
+
+
+def modified_at(item: dict[str, Any]) -> datetime | None:
+    """When the store last changed the product: ``date_modified_gmt`` is UTC with no offset."""
+    value = item.get("date_modified_gmt")
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
 
 
 def order_from_rest(item: dict[str, Any]) -> OrderDoc:

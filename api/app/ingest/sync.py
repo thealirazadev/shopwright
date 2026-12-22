@@ -11,7 +11,7 @@ import logging
 import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Protocol
 
 from sqlalchemy import Connection, Engine, text
@@ -114,6 +114,11 @@ def upsert_product(
     """
     body = product_text(doc)
     digest = content_hash(body)
+    _lock_product(conn, doc.external_id)
+    if _removed_since(conn, doc.external_id, doc.updated_at):
+        # The product was deleted or taken off sale after this change: it arrived late.
+        logger.info("ingest.removed_product_skipped", extra={"external_id": doc.external_id})
+        return False
     existing = conn.execute(
         text("SELECT id, content_hash FROM products WHERE external_id = :ext"),
         {"ext": doc.external_id},
@@ -153,6 +158,10 @@ def upsert_product(
         # The stored product is newer: an older change arrived late (webhooks are unordered).
         logger.info("ingest.stale_product_skipped", extra={"external_id": doc.external_id})
         return False
+    conn.execute(
+        text(f"DELETE FROM product_removals WHERE {_THIS_TENANT} AND external_id = :ext"),
+        {"ext": doc.external_id},
+    )
     url = doc.url or (f"https://{shop}/products/{doc.handle}" if doc.handle else None)
     if existing is not None and existing.content_hash == digest:
         _relink_chunks(conn, "product", product_id, url)
@@ -197,12 +206,61 @@ def _relink_chunks(
     )
 
 
-def delete_product(conn: Connection, external_id: str, updated_at: datetime | None = None) -> None:
+# A product the store deleted for good: no later change to it can be newer than its removal.
+REMOVED_FOREVER = datetime.max.replace(tzinfo=UTC)
+# Row-level security already scopes product_removals; the explicit filter is defense in depth.
+_THIS_TENANT_ID = "NULLIF(current_setting('app.tenant_id', true), '')::uuid"
+_THIS_TENANT = f"tenant_id = {_THIS_TENANT_ID}"
+
+
+def _lock_product(conn: Connection, external_id: str) -> None:
+    """Serialize writes to one product, so a removal and an update racing each other cannot both
+    win. The lock is the transaction's and is keyed by the tenant the connection is scoped to."""
+    conn.execute(
+        text(
+            "SELECT pg_advisory_xact_lock(hashtextextended("
+            "coalesce(current_setting('app.tenant_id', true), '') || ':' || :ext, 0))"
+        ),
+        {"ext": external_id},
+    )
+
+
+def _removed_since(conn: Connection, external_id: str, updated_at: datetime | None) -> bool:
+    """Whether the product was removed at or after ``updated_at``.
+
+    An undated change is only refused for a product deleted for good, the same rule migration
+    0011 applies to undated updates: unknown means the change applies.
+    """
+    return (
+        conn.execute(
+            text(
+                f"SELECT 1 FROM product_removals WHERE {_THIS_TENANT} AND external_id = :ext "
+                "AND (removed_at = :forever OR removed_at >= CAST(:updated_at AS timestamptz))"
+            ),
+            {"ext": external_id, "forever": REMOVED_FOREVER, "updated_at": updated_at},
+        ).first()
+        is not None
+    )
+
+
+def delete_product(
+    conn: Connection,
+    external_id: str,
+    updated_at: datetime | None = None,
+    *,
+    removed_at: datetime | None = None,
+) -> None:
     """Remove a product and its chunks.
 
     With ``updated_at`` (a product taken off sale, not deleted), a stored product the store
     changed after that time is kept: the removal is an older change that arrived late.
+
+    With ``removed_at``, the removal is remembered once the product is gone, so a create or
+    update dated at or before that time that arrives later is skipped instead of putting the
+    product back (``REMOVED_FOREVER`` for a product deleted for good). The full sync passes
+    neither: it does not know when the store stopped listing a product.
     """
+    _lock_product(conn, external_id)
     product_id = conn.execute(
         text(
             "DELETE FROM products WHERE external_id = :ext "
@@ -215,6 +273,23 @@ def delete_product(conn: Connection, external_id: str, updated_at: datetime | No
         conn.execute(
             text("DELETE FROM chunks WHERE source_type = 'product' AND source_id = :id"),
             {"id": product_id},
+        )
+    if removed_at is None:
+        return
+    kept = conn.execute(
+        text("SELECT 1 FROM products WHERE external_id = :ext"), {"ext": external_id}
+    ).first()
+    if kept is None:
+        conn.execute(
+            text(
+                f"""
+                INSERT INTO product_removals (tenant_id, external_id, removed_at)
+                VALUES ({_THIS_TENANT_ID}, :ext, :at)
+                ON CONFLICT (tenant_id, external_id) DO UPDATE
+                SET removed_at = greatest(product_removals.removed_at, EXCLUDED.removed_at)
+                """
+            ),
+            {"ext": external_id, "at": removed_at},
         )
 
 

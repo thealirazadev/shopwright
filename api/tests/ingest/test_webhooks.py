@@ -11,7 +11,11 @@ from fastapi.testclient import TestClient
 from sqlalchemy import Engine, text
 
 from app.config import get_settings
+from app.connectors.shopify.client import product_from_webhook
+from app.db import tenant_connection
+from app.ingest.sync import REMOVED_FOREVER, delete_product, upsert_product
 from app.main import app
+from app.rag.embedder import HashingEmbedder
 
 pytestmark = pytest.mark.usefixtures("clean_catalog")
 
@@ -159,3 +163,65 @@ def test_newer_and_undated_updates_still_apply(client: TestClient, admin_engine:
 
     post(client, "products/update", {**PAYLOAD, "status": "archived", "updated_at": "bad"})
     assert stored(admin_engine) == []
+
+
+def removals(admin_engine: Engine) -> list[str]:
+    with admin_engine.connect() as conn:
+        return list(conn.execute(text("SELECT external_id FROM product_removals")).scalars())
+
+
+@pytest.mark.parametrize(
+    "late", [{"updated_at": "2026-12-01T10:00:00Z"}, {}], ids=["dated", "undated"]
+)
+def test_a_late_update_does_not_bring_back_a_deleted_product(
+    client: TestClient, admin_engine: Engine, late: dict[str, str]
+) -> None:
+    post(client, "products/create", {**PAYLOAD, "updated_at": "2026-12-01T09:00:00Z"})
+    post(client, "products/delete", {"id": 42})
+    # An edit made before the delete is delivered after it.
+    assert post(client, "products/update", {**PAYLOAD, **late}) == 200
+
+    assert stored(admin_engine) == []
+    assert titles(admin_engine) == []
+
+
+def test_a_late_update_does_not_bring_back_a_product_taken_off_sale(
+    client: TestClient, admin_engine: Engine
+) -> None:
+    post(
+        client,
+        "products/update",
+        {**PAYLOAD, "status": "archived", "updated_at": "2026-12-01T12:00:00Z"},
+    )
+    post(client, "products/update", {**PAYLOAD, "updated_at": "2026-12-01T11:00:00Z"})
+    assert stored(admin_engine) == []
+
+    # Put back on sale after it was archived: the newer change applies and the removal is gone.
+    post(client, "products/update", {**PAYLOAD, "updated_at": "2026-12-01T13:00:00Z"})
+    assert stored(admin_engine) == [("Rain Jacket", at("2026-12-01T13:00:00+00:00"))]
+    assert removals(admin_engine) == []
+
+
+def test_a_late_removal_of_a_newer_product_records_nothing(
+    client: TestClient, admin_engine: Engine
+) -> None:
+    post(client, "products/update", {**PAYLOAD, "updated_at": "2026-12-01T12:00:00Z"})
+    post(
+        client,
+        "products/update",
+        {**PAYLOAD, "status": "draft", "updated_at": "2026-12-01T11:00:00Z"},
+    )
+
+    assert removals(admin_engine) == []
+    post(client, "products/update", {**PAYLOAD, "title": "B", "updated_at": "2026-12-01T11:30:00Z"})
+    assert stored(admin_engine) == [("Rain Jacket", at("2026-12-01T12:00:00+00:00"))]
+
+
+def test_a_removal_in_one_store_does_not_block_the_same_product_in_another(
+    app_engine: Engine, tenants: tuple[uuid.UUID, uuid.UUID]
+) -> None:
+    doc = product_from_webhook(PAYLOAD)
+    with tenant_connection(app_engine, tenants[0]) as conn:
+        delete_product(conn, doc.external_id, removed_at=REMOVED_FOREVER)
+    with tenant_connection(app_engine, tenants[1]) as conn:
+        assert upsert_product(conn, tenants[1], "other.myshopify.com", doc, HashingEmbedder())

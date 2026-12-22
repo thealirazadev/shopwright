@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- A product webhook sent before a product was deleted or taken off sale, but delivered after
+  it, no longer puts the product back. Removing a product deleted its row and the `updated_at`
+  the stale-webhook check compares against, so a late create or update was applied and the
+  agent could cite a deleted product until the next full sync. Migration 0012 keeps each
+  removal and its time; a newer change still restores the product. WooCommerce products now
+  carry `date_modified_gmt`, so the same ordering checks cover WooCommerce webhooks.
+
 - A shopper who asks again for the same refund, return, or cancellation of an order no longer
   queues a second proposal while the first is pending; the agent is told the request is already
   waiting. Duplicates could get a refund approved twice.

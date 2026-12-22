@@ -1,11 +1,17 @@
 import base64
 from collections.abc import Callable
+from datetime import UTC, datetime
 from decimal import Decimal
 
 import httpx
 import pytest
 
-from app.connectors.woocommerce.client import WooCommerceClient, WooCommerceError, listed
+from app.connectors.woocommerce.client import (
+    WooCommerceClient,
+    WooCommerceError,
+    listed,
+    modified_at,
+)
 
 STORE = "https://shop.example.com/store"
 Handler = Callable[[httpx.Request], httpx.Response]
@@ -218,3 +224,19 @@ def test_an_unreachable_store_raises_after_retries() -> None:
     with pytest.raises(WooCommerceError, match="unreachable"):
         client_with(handler, waits).list_policies()
     assert len(waits) == 4
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("2026-12-01T10:05:00", datetime(2026, 12, 1, 10, 5, tzinfo=UTC)),
+        ("2026-12-01T10:05:00+00:00", datetime(2026, 12, 1, 10, 5, tzinfo=UTC)),
+        ("not a date", None),
+        (None, None),
+        ("", None),
+    ],
+)
+def test_a_product_is_dated_by_its_gmt_modified_time(
+    value: object, expected: datetime | None
+) -> None:
+    assert modified_at({"date_modified_gmt": value}) == expected

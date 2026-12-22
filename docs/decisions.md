@@ -98,6 +98,17 @@ that read a product before a webhook changed it does not put the old version bac
 carries no time and always applies. Two edits within the same second are applied in arrival
 order.
 
+A removal deletes the product's row, and its `store_updated_at` with it, so each removal is also
+kept in `product_removals` (migration 0012) with its time: the off-sale webhook's `updated_at`,
+or for a Shopify delete a time no edit can pass, since Shopify never reuses a product id. A
+create or update dated at or before the removal is skipped instead of bringing the product
+back; a newer one applies and clears the row. A WooCommerce delete is dated when it arrives,
+because a product restored from the trash gets a newer `date_modified_gmt` and must come back.
+WooCommerce products carry `date_modified_gmt` as their store time, so the same checks cover
+WooCommerce webhooks. The full sync records no removal: it cannot tell when a product left the
+catalog. Writes to one product take a transaction-level advisory lock, so a removal and an
+update racing each other are applied one after the other.
+
 An install starts one full sync in the background, so a new store's catalog and policies are
 searchable at once instead of filling in one product webhook at a time. Shopify sends no webhook
 when a policy changes, so `python -m app.ingest.run <shop>` is also meant for cron: it repairs

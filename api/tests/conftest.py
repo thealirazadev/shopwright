@@ -75,7 +75,7 @@ def tenants(admin_engine: Engine) -> tuple[uuid.UUID, uuid.UUID]:
 
 @pytest.fixture
 def clean_catalog(admin_engine: Engine) -> Iterator[None]:
-    tables = "TRUNCATE chunks, policies, products, conversations CASCADE"
+    tables = "TRUNCATE chunks, policies, products, product_removals, conversations CASCADE"
     with admin_engine.begin() as conn:
         conn.execute(text(tables))
     yield

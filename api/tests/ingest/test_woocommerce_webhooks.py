@@ -3,6 +3,7 @@ import hashlib
 import hmac
 import json
 from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from cryptography.fernet import Fernet
@@ -130,3 +131,48 @@ def test_ping_and_other_topics_are_acknowledged_and_ignored(
 
 def test_a_malformed_payload_is_rejected(client: TestClient) -> None:
     assert post(client, "product.updated", {"name": "no id"}) == 400
+
+
+def stored(admin_engine: Engine) -> list[tuple[object, ...]]:
+    with admin_engine.connect() as conn:
+        rows = conn.execute(text("SELECT title, store_updated_at FROM products")).all()
+    return [tuple(r) for r in rows]
+
+
+def test_an_update_older_than_the_stored_product_is_skipped(
+    client: TestClient, admin_engine: Engine
+) -> None:
+    post(
+        client,
+        "product.updated",
+        product(name="Storm Jacket", date_modified_gmt="2026-12-01T10:05:00"),
+    )
+    # WooCommerce queues its deliveries, so the earlier edit can arrive last.
+    post(client, "product.updated", product(date_modified_gmt="2026-12-01T10:00:00"))
+
+    assert stored(admin_engine) == [("Storm Jacket", datetime(2026, 12, 1, 10, 5, tzinfo=UTC))]
+
+
+def test_a_late_update_does_not_bring_back_a_deleted_product(
+    client: TestClient, admin_engine: Engine
+) -> None:
+    post(client, "product.created", product(date_modified_gmt="2026-12-01T10:00:00"))
+    post(client, "product.deleted", {"id": 42})
+    assert post(client, "product.updated", product(date_modified_gmt="2026-12-01T10:01:00")) == 200
+    assert titles(admin_engine) == []
+
+    # Restored from the trash: WordPress dates the restore, which is newer than the delete.
+    restored = (datetime.now(UTC) + timedelta(minutes=1)).strftime("%Y-%m-%dT%H:%M:%S")
+    post(client, "product.updated", product(date_modified_gmt=restored))
+    assert titles(admin_engine) == ["Rain Jacket"]
+
+
+def test_a_late_draft_does_not_remove_a_newer_published_product(
+    client: TestClient, admin_engine: Engine
+) -> None:
+    post(client, "product.updated", product(date_modified_gmt="2026-12-01T12:00:00"))
+    post(
+        client, "product.updated", product(status="draft", date_modified_gmt="2026-12-01T11:00:00")
+    )
+
+    assert titles(admin_engine) == ["Rain Jacket"]

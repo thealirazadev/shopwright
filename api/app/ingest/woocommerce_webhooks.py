@@ -3,18 +3,21 @@
 Each store signs its deliveries with its own secret, saved with its key, so the store is
 looked up before the signature can be checked. A product that is no longer published or is
 hidden from the catalog is removed, the same as a deleted one. Deliveries for a variation are
-not catalog products (``listed``) and add nothing.
+not catalog products (``listed``) and change nothing. WooCommerce does not promise delivery
+order either, so a change older than the stored product (``date_modified_gmt``), or than the
+product's removal, is skipped.
 """
 
 import json
 import logging
+from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 
 from app.connectors.stores import StoreAccess, load_access
-from app.connectors.woocommerce.client import listed, product_from_rest
+from app.connectors.woocommerce.client import listed, modified_at, product_from_rest
 from app.connectors.woocommerce.connect import valid_store_id
 from app.connectors.woocommerce.write import WEBHOOK_TOPICS
 from app.crypto import get_cipher
@@ -37,10 +40,20 @@ def _store(store: str) -> StoreAccess | None:
 
 
 def _apply(access: StoreAccess, topic: str, payload: dict[str, Any]) -> None:
+    if payload.get("type") == "variation":
+        return
     engine = get_engine()
-    if topic == "product.deleted" or not listed(payload):
+    external_id = f"wc:product:{payload['id']}"
+    if topic == "product.deleted":
+        # A trashed product can be restored, which changes its date_modified_gmt, so the
+        # removal is dated now rather than final: only changes made before it are refused.
         with tenant_connection(engine, access.tenant_id) as conn:
-            delete_product(conn, f"wc:product:{payload['id']}")
+            delete_product(conn, external_id, removed_at=datetime.now(UTC))
+    elif not listed(payload):
+        # Off the catalog: removed, unless the stored product is a newer change than this one.
+        changed = modified_at(payload)
+        with tenant_connection(engine, access.tenant_id) as conn:
+            delete_product(conn, external_id, changed, removed_at=changed)
     else:
         doc = product_from_rest(payload)
         store_product(engine, access.tenant_id, access.shop, doc, get_embedder())
