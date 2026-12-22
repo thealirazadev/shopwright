@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- A shopper who asks again for the same refund, return, or cancellation of an order no longer
+  queues a second proposal while the first is pending; the agent is told the request is already
+  waiting. Duplicates could get a refund approved twice.
+
+- A catalog or policy search embeds the shopper's query before it opens its database
+  transaction. The embedding call can take seconds when the API is slow or retrying, and each
+  such search held a pooled connection in a transaction meanwhile.
+
 - `docker compose` publishes Postgres and Redis on 127.0.0.1 only. Redis has no password and
   Postgres uses the dev credentials, and both were reachable on every interface of the host.
   Local development is unchanged. The architecture docs no longer describe an ingest queue, SSE
